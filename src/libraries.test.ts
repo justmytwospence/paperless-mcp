@@ -64,7 +64,7 @@ test("openalex defaults are filled in", () => {
   );
   assert.deepEqual(lib.openalex, {
     doiField: "DOI", authorsField: "Authors", journalField: "Journal", yearField: "Year",
-    openalexField: "OpenAlex", citedByField: "Cited by", retractedField: "Retracted",
+    openalexField: "OpenAlex", retractedField: "Retracted",
     abstractField: "Abstract", reviewTag: "metadata-check", refreshDays: 7,
   });
 });
