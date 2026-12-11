@@ -21,18 +21,27 @@ export interface OpenAlexWork {
 
 export const normTitle = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 
-/** Whether two titles name the same work (OCR and cleaning leave small differences). */
+/**
+ * Whether two titles name the same work. Titles drift between a preprint and its
+ * published version, and paperless-ai rewords them, so this is lenient: equal or
+ * containing each other once spaces and punctuation are gone ("Harness2" vs
+ * "Harness^2"), or most of the shorter title's words appearing in the other.
+ */
 export function titlesMatch(a: string, b: string): boolean {
   const na = normTitle(a);
   const nb = normTitle(b);
   if (!na || !nb) return false;
-  if (na === nb) return true;
-  const [short, long] = na.length <= nb.length ? [na, nb] : [nb, na];
+  const sa = na.replace(/ /g, "");
+  const sb = nb.replace(/ /g, "");
+  if (sa === sb) return true;
+  const [short, long] = sa.length <= sb.length ? [sa, sb] : [sb, sa];
   if (short.length >= 20 && long.includes(short)) return true;
   const ta = new Set(na.split(" "));
   const tb = new Set(nb.split(" "));
-  const shared = [...ta].filter((t) => tb.has(t)).length;
-  return shared / (ta.size + tb.size - shared) >= 0.8;
+  const [few, many] = ta.size <= tb.size ? [ta, tb] : [tb, ta];
+  if (few.size < 3) return false;
+  const shared = [...few].filter((t) => many.has(t)).length;
+  return shared / few.size >= 0.6;
 }
 
 export function abstractText(inverted: Record<string, number[]> | null | undefined): string | null {

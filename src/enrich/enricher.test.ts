@@ -175,6 +175,20 @@ test("helpers: authors fit 128 characters, titles and abstracts normalise", () =
   assert.ok(titlesMatch("Bayes Factors", "Bayes factors."));
   assert.ok(titlesMatch("Bayesian workflow for disease transmission modeling", "Bayesian workflow for disease transmission modeling in Stan"));
   assert.ok(!titlesMatch("Fish", "Birds"));
+  // Real cases: reworded titles and preprint/published versions are the same work.
+  assert.ok(titlesMatch("Harness2: Recursive Agent Harnessing for an Open World", "Harness^2: Recursive Agent Harnessing for an Open World"));
+  assert.ok(titlesMatch("Understanding P-Values and Statistical Practice", "Commentary: P Values and Statistical Practice"));
+  assert.ok(titlesMatch(
+    "Heart Rate Variability with Photoplethysmography in 8 Million Individuals: Results and Scaling Relations with Age, Gender, a…",
+    "Heart rate variability with photoplethysmography in 8 million individuals: a cross-sectional study"
+  ));
+  assert.ok(titlesMatch(
+    "Determining the Efficacy, Feasibility, and Impact of Storage Conditions on At-Home Blood Collection Kits for Proteomic Studies",
+    "Pilot Study to Determine the Efficacy, Feasibility, and Impact of Storage Conditions on At- Home Blood Collection Kits for Proteomic Studies"
+  ));
+  // A different chapter of the same book is not.
+  assert.ok(!titlesMatch("Existential Risk from Power-Seeking AI", "What Would a Longtermist Society Look Like?"));
+  assert.ok(!titlesMatch("Deep learning", "Deep learning for climate"), "two-word titles need a near-exact match");
   assert.equal(abstractText({ b: [1], a: [0], c: [2] }), "a b c");
   assert.equal(abstractText(null), null);
 });
