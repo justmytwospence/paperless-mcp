@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.5.0
+
+- Libraries can be limited to `toolsets` (search, read, citations, file, notes, organize),
+  enforced at registration for every client; instructions and the `filing_review` prompt
+  follow the offered tools.
+- Passages carry `section` and `section_kind` (headings found in the OCR text; chunks never
+  cross one and are embedded with their section) and, when the text's page breaks agree with
+  Paperless's page count, `page` and `page_url`. Reference-list passages are left out unless
+  `include_references` is set. The index schema changed: existing indexes rebuild once.
+- New `get_document_page`: one page of the PDF as a JPEG (pdfjs and a native canvas), found
+  by page number or by a passage's offset.
+- Search re-scores the best passages with a local int8 cross-encoder (`rerank`, on by
+  default; `PAPERLESS_MCP_RERANK_MODEL`, shipped in the image). Results report
+  `rerank_score` and `reranked`.
+- Optional OpenAlex enrichment per library (`openalex`): citation count, retraction flag,
+  abstract and verified authors/journal/year are written to custom fields while indexing;
+  titles that disagree with their DOI are tagged for review. New `get_citations` and
+  `citation_gaps` tools; results show `retracted`. `OPENALEX_API_KEY` is optional.
+
 ## 3.4.0
 
 - Complete MCP annotations and titles; replacement-capable document/tag updates are
