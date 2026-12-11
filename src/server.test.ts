@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PaperlessAPI } from "./api/PaperlessAPI.js";
 import type { SemanticSearch } from "./search/search.js";
+import type { Toolset } from "./libraries.js";
 import { createServerFactory } from "./server.js";
 import { parseResourceText } from "./test/mcp.js";
 import { withServer } from "./test/mcp.js";
@@ -32,9 +33,9 @@ const CORE = [
   "update_tag",
 ];
 
-async function toolNames(search?: Promise<SemanticSearch>, scoped = false) {
+async function toolNames(search?: Promise<SemanticSearch>, scoped = false, toolsets?: Set<Toolset>) {
   let names: string[] = [];
-  await withServer(createServerFactory({ api, publicUrl: "http://p.test", search, scoped })(), async (client) => {
+  await withServer(createServerFactory({ api, publicUrl: "http://p.test", search, scoped, toolsets })(), async (client) => {
     names = (await client.listTools()).tools.map((t) => t.name).sort();
   });
   return names;
@@ -60,6 +61,19 @@ test("nothing that deletes documents or taxonomy is offered", async () => {
 test("a scoped server cannot create document types", async () => {
   const names = await toolNames(undefined, true);
   assert.deepEqual(names, CORE.filter((n) => n !== "create_document_type"));
+});
+
+test("a library restricted to search/read/file/notes offers no organize tools", async () => {
+  const toolsets = new Set<Toolset>(["search", "read", "file", "notes"]);
+  const names = await toolNames(undefined, false, toolsets);
+  for (const gone of ["update_document", "bulk_edit_documents", "create_tag", "update_tag", "create_correspondent", "create_document_type", "delete_document_note"]) {
+    assert.ok(!names.includes(gone), gone);
+  }
+  assert.ok(names.includes("create_document_note") && names.includes("post_document_from_url"));
+  await withServer(createServerFactory({ api, publicUrl: "http://p.test", toolsets })(), async (client) => {
+    assert.match(client.getInstructions()!, /no editing, tagging or bulk tools/);
+    assert.ok(!(await client.listPrompts()).prompts.some((p) => p.name === "filing_review"));
+  });
 });
 
 test("wire discovery has complete annotations, local resources, templates, prompts and library instructions without I/O", async () => {

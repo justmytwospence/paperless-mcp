@@ -1,7 +1,29 @@
 import type { CallToolResult, McpServer, ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import type { Toolset } from "../../libraries.js";
 
 type Shape = z.ZodRawShape;
+
+/** Which toolset each tool belongs to; a library offers only its toolsets' tools. */
+const TOOL_TOOLSET: Record<string, Toolset> = {
+  semantic_search: "search", query_documents: "search", list_documents: "search",
+  get_document: "read", get_document_content: "read", download_document: "read",
+  get_document_thumbnail: "read", get_document_page: "read", list_tags: "read",
+  list_correspondents: "read", list_document_types: "read", list_custom_fields: "read",
+  get_citations: "citations", citation_gaps: "citations",
+  post_document_from_url: "file", post_document_from_file: "file", get_task_status: "file",
+  list_document_notes: "notes", create_document_note: "notes",
+  update_document: "organize", bulk_edit_documents: "organize", create_tag: "organize",
+  update_tag: "organize", create_correspondent: "organize", create_document_type: "organize",
+  delete_document_note: "organize",
+};
+
+const allowed = new WeakMap<McpServer, Set<Toolset>>();
+
+/** Limits the tools later registered on this server to these toolsets. */
+export function restrictToolsets(server: McpServer, toolsets: Set<Toolset>): void {
+  allowed.set(server, toolsets);
+}
 
 /** Runtime input validation is performed by the SDK using the same zod schema. */
 export function registerTool<S extends Shape>(
@@ -12,6 +34,10 @@ export function registerTool<S extends Shape>(
   annotations: ToolAnnotations,
   handler: (args: z.infer<z.ZodObject<S>>) => Promise<CallToolResult>
 ): void {
+  const toolset = TOOL_TOOLSET[name];
+  if (!toolset) throw new Error(`tool ${name} has no toolset`);
+  const limit = allowed.get(server);
+  if (limit && !limit.has(toolset)) return;
   server.registerTool(
     name,
     {

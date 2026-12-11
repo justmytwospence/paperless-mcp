@@ -101,6 +101,7 @@ const served: Served[] = libraries.map((library) => {
     scoped,
     library: { name: library.name, description: library.description },
     uploadRoot: library.uploadRoot,
+    toolsets: library.toolsets,
   });
   return entry;
 });

@@ -30,6 +30,7 @@ export function registerWorkflowPrompts(server: McpServer, ctx: ServerContext) {
     argsSchema: z.object({ document_ids: ids, claim: text }),
   }, (args) => result("For at most 20 supplied document ids, inspect existing results first, then scoped metadata and bounded relevant OCR slices. No library enumeration. Distinguish direct support, inference and absent evidence; report partial reads. Cite each supporting document's returned web_url, never fabricate a link to an inaccessible document.", args));
 
+  if (ctx.toolsets && !ctx.toolsets.has("organize")) return;
   server.registerPrompt("filing_review", {
     title: "Review filing changes without applying", description: "Produce a proposed filing diff, never an automatic write/upload; retrieval is zero-call.",
     argsSchema: z.object({ document_id: id, proposed_changes: text }),

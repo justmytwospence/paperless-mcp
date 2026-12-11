@@ -3,6 +3,24 @@ import path from "node:path";
 import { z } from "zod";
 import * as config from "./config.js";
 
+/** Groups of tools a library can offer; unset means all of them. */
+export const TOOLSETS = ["search", "read", "citations", "file", "notes", "organize"] as const;
+export type Toolset = (typeof TOOLSETS)[number];
+
+/** OpenAlex enrichment: which custom fields hold what (names, created when missing). */
+export interface OpenAlexConfig {
+  doiField: string;
+  authorsField: string;
+  journalField: string;
+  yearField: string;
+  openalexField: string;
+  citedByField: string;
+  retractedField: string;
+  abstractField: string;
+  reviewTag: string;
+  refreshDays: number;
+}
+
 /**
  * A library: one MCP endpoint over part of Paperless. A server can host several
  * (`PAPERLESS_MCP_LIBRARIES`), each with its own documents, uploads and index.
@@ -19,9 +37,28 @@ export interface Library {
   uploadRoot?: string;
   /** Directory for this library's semantic index; unset disables semantic search. */
   dataDir?: string;
+  /** The tool groups this library offers. */
+  toolsets: Set<Toolset>;
+  /** Enriches papers from OpenAlex while indexing, and enables the citation tools. */
+  openalex?: OpenAlexConfig;
 }
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+const openalexSchema = z
+  .object({
+    doi_field: z.string().optional(),
+    authors_field: z.string().optional(),
+    journal_field: z.string().optional(),
+    year_field: z.string().optional(),
+    openalex_field: z.string().optional(),
+    cited_by_field: z.string().optional(),
+    retracted_field: z.string().optional(),
+    abstract_field: z.string().optional(),
+    review_tag: z.string().optional(),
+    refresh_days: z.number().int().positive().optional(),
+  })
+  .strict();
 
 const librarySchema = z
   .object({
@@ -32,10 +69,15 @@ const librarySchema = z
     upload_document_type: z.string().optional(),
     upload_root: z.string().optional(),
     semantic_search: z.boolean().optional(),
+    toolsets: z.array(z.enum(TOOLSETS)).min(1).optional(),
+    openalex: openalexSchema.optional(),
   })
   .strict()
   .refine((l) => !(l.document_types?.length && l.exclude_document_types?.length), {
     message: "use document_types or exclude_document_types, not both",
+  })
+  .refine((l) => !l.toolsets?.includes("citations") || l.openalex, {
+    message: 'toolsets: "citations" needs an openalex block',
   });
 
 const fileSchema = z.object({ libraries: z.array(librarySchema).min(1) }).strict();
@@ -54,6 +96,19 @@ export function parseLibraries(json: unknown, dataDir: string): Library[] {
       uploadDocumentType: l.upload_document_type,
       uploadRoot: l.upload_root,
       dataDir: dataDir && l.semantic_search !== false ? path.join(dataDir, l.name) : undefined,
+      toolsets: new Set<Toolset>(l.toolsets ?? TOOLSETS),
+      openalex: l.openalex && {
+        doiField: l.openalex.doi_field ?? "DOI",
+        authorsField: l.openalex.authors_field ?? "Authors",
+        journalField: l.openalex.journal_field ?? "Journal",
+        yearField: l.openalex.year_field ?? "Year",
+        openalexField: l.openalex.openalex_field ?? "OpenAlex",
+        citedByField: l.openalex.cited_by_field ?? "Cited by",
+        retractedField: l.openalex.retracted_field ?? "Retracted",
+        abstractField: l.openalex.abstract_field ?? "Abstract",
+        reviewTag: l.openalex.review_tag ?? "metadata-check",
+        refreshDays: l.openalex.refresh_days ?? 30,
+      },
     };
   });
 }
@@ -73,6 +128,7 @@ export function loadLibraries(): Library[] {
         uploadDocumentType: config.UPLOAD_DOCUMENT_TYPE || undefined,
         uploadRoot: config.UPLOAD_ROOT || undefined,
         dataDir: config.DATA_DIR || undefined,
+        toolsets: new Set<Toolset>(TOOLSETS),
       },
     ];
   }
