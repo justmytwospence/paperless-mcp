@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PaperlessAPI } from "./api/PaperlessAPI.js";
 import type { SemanticSearch } from "./search/search.js";
+import type { CitationService } from "./enrich/citations.js";
 import type { Toolset } from "./libraries.js";
 import { createServerFactory } from "./server.js";
 import { parseResourceText } from "./test/mcp.js";
@@ -75,6 +76,19 @@ test("a library restricted to search/read/file/notes offers no organize tools", 
     assert.match(client.getInstructions()!, /no editing, tagging or bulk tools/);
     assert.ok(!(await client.listPrompts()).prompts.some((p) => p.name === "filing_review"));
   });
+});
+
+test("citation tools appear only with a citation service", async () => {
+  const names = async (citations?: CitationService) => {
+    let out: string[] = [];
+    await withServer(createServerFactory({ api, publicUrl: "http://p.test", citations })(), async (client) => {
+      out = (await client.listTools()).tools.map((t) => t.name);
+    });
+    return out;
+  };
+  assert.ok(!(await names()).includes("get_citations"));
+  const withCitations = await names({} as CitationService);
+  assert.ok(withCitations.includes("get_citations") && withCitations.includes("citation_gaps"));
 });
 
 test("wire discovery has complete annotations, local resources, templates, prompts and library instructions without I/O", async () => {

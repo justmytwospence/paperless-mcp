@@ -58,6 +58,8 @@ export const PAGE_MAX_PX = int("PAPERLESS_MCP_PAGE_MAX_PX", 1600);
 export const RERANK_MODEL = process.env.PAPERLESS_MCP_RERANK_MODEL ?? "Xenova/ms-marco-MiniLM-L-6-v2";
 // At most this many passages are re-scored per search.
 export const RERANK_CANDIDATES = int("PAPERLESS_MCP_RERANK_CANDIDATES", 60);
+// Optional OpenAlex key (free): raises the daily budget and allows title searches.
+export const OPENALEX_API_KEY = process.env.OPENALEX_API_KEY || "";
 export const EMBED_THREADS = int("PAPERLESS_MCP_EMBED_THREADS", 1);
 // HTTP keep-alive: longer than any reverse proxy's idle pool timeout (see index.ts).
 export const KEEP_ALIVE_TIMEOUT_MS = int("PAPERLESS_MCP_KEEP_ALIVE_MS", 120_000);

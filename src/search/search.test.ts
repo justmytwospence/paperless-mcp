@@ -284,3 +284,16 @@ test("a reranker that fails leaves fusion results and a warning", async () => {
   assert.deepEqual(res.warnings, ["Reranker unavailable; results use fusion ranking."]);
   assert.equal(res.results[0].passages[0].rerank_score, null);
 });
+
+test("results carry OpenAlex's retraction flag when the library is enriched", async () => {
+  const { syncer, paperless, embedder, store } = setup();
+  paperless.customFields.push({ id: 5, name: "Retracted", data_type: "boolean", document_count: 0 });
+  paperless.add({ id: 4, title: "Withdrawn study", content: "Quokka habitat counts.", custom_fields: [{ field: 5, value: true }] });
+  paperless.add({ id: 5, title: "Sound study", content: "Quokka habitat counts again.", custom_fields: [{ field: 5, value: false }] });
+  await syncer.reconcile();
+  const search = new SemanticSearch(paperless.api, store, embedder, () => syncer.getStatus(), "Retracted");
+  const res = await search.search({ query: "quokka habitat counts", hybrid: false, rerank: false });
+  assert.equal(res.results.find((r) => r.id === 4)!.retracted, true);
+  assert.equal(res.results.find((r) => r.id === 5)!.retracted, false);
+  assert.equal((await new SemanticSearch(paperless.api, store, embedder, () => syncer.getStatus()).search({ query: "quokka", hybrid: false })).results[0].retracted, null);
+});

@@ -647,6 +647,11 @@ export class PaperlessAPI {
     return this.cached("custom_fields", () => this.request(`/custom_fields/?${ALL}`));
   }
 
+  async createCustomField(data: { name: string; data_type: string }): Promise<CustomField> {
+    this.invalidateTaxonomy();
+    return this.request<CustomField>("/custom_fields/", { method: "POST", body: JSON.stringify(data) });
+  }
+
   async getCustomField(id: number): Promise<CustomField> {
     const all = await this.getCustomFields();
     const hit = (all.results || []).find((f) => f.id === id);

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { PaperlessAPI } from "../api/PaperlessAPI.js";
 import { RequestThrottledError } from "../api/requestPolicy.js";
 import type { CustomField, Document, Note } from "../api/types.js";
+import type { Enricher } from "../enrich/enricher.js";
 import type { Embedder } from "./embed.js";
 import type { ChunkKind, DocRecord, VectorStore } from "./store.js";
 
@@ -13,6 +14,8 @@ export interface SyncOptions {
   /** Base delay between fetch retries (default 1000 ms; grows quadratically). */
   retryDelayMs?: number;
   log?: (message: string) => void;
+  /** Checks each document against OpenAlex as it is indexed (see enrich/enricher.ts). */
+  enricher?: Enricher;
 }
 
 export interface SyncStatus {
@@ -24,7 +27,7 @@ export interface SyncStatus {
   last_error: string | null;
 }
 
-type IndexableDoc = Pick<
+export type IndexableDoc = Pick<
   Document,
   "id" | "title" | "content" | "modified" | "notes" | "tags" | "correspondent" | "document_type" | "custom_fields" | "created_date" | "page_count"
 >;
@@ -193,6 +196,7 @@ export class Syncer {
         if (!res.next) break;
       }
       this.status.documents_total = live.size;
+      await this.opts.enricher?.ensureSetup();
 
       const indexed = new Map(this.store.allDocs().map((d) => [d.doc_id, d]));
       let removed = 0;
@@ -232,6 +236,15 @@ export class Syncer {
         this.log(this.errors.reconcile);
       } else {
         delete this.errors.reconcile;
+      }
+      // Papers whose OpenAlex data is due for a refresh (or whose last check failed).
+      for (const id of this.opts.enricher?.dueIds(50) ?? []) {
+        try {
+          const doc = await withRetry(() => this.fetchDocument(id), this.retryDelay);
+          if (doc) await this.indexDocument(doc);
+        } catch (err) {
+          this.log(`enrichment refresh of document ${id} failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
       this.bumpWatermark([...live.values()].map((d) => d.modified));
     });
@@ -295,7 +308,10 @@ export class Syncer {
   }
 
   /** Indexes one document, re-embedding only the parts whose text changed. */
-  async indexDocument(doc: IndexableDoc): Promise<void> {
+  async indexDocument(fetched: IndexableDoc): Promise<void> {
+    // Enrichment writes to Paperless and hands back the document as it now is; it
+    // never throws, so a failing OpenAlex cannot stop indexing.
+    const doc = this.opts.enricher ? await this.opts.enricher.maybeEnrich(fetched) : fetched;
     const names = await this.names();
     const content = doc.content || "";
     const meta = metadataText(doc, names);

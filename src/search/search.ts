@@ -51,6 +51,8 @@ export interface SearchResult {
   similarity: number | null;
   keyword_rank: number | null;
   matched_by: Array<"semantic" | "keyword">;
+  /** OpenAlex's retraction flag, when the library is enriched and the paper was matched. */
+  retracted: boolean | null;
   /** Cross-encoder relevance (0..1) of the document's best passage, when re-scored. */
   rerank_score: number | null;
   passages: Passage[];
@@ -91,7 +93,9 @@ export class SemanticSearch {
     private readonly api: PaperlessAPI,
     private readonly store: VectorStore,
     private readonly embedder: Embedder,
-    private readonly status: () => SyncStatus
+    private readonly status: () => SyncStatus,
+    /** Name of the custom field holding OpenAlex's retraction flag, to surface it on results. */
+    private readonly retractedField?: string
   ) {}
 
   async search(args: SemanticSearchArgs) {
@@ -166,10 +170,14 @@ export class SemanticSearch {
     }
 
     const details = new Map<number, any>();
+    let retractedId: number | undefined;
+    if (top.length && this.retractedField) {
+      retractedId = ((await this.api.getCustomFields()).results || []).find((f) => f.name === this.retractedField)?.id;
+    }
     if (top.length) {
       const [docs, tags, correspondents, types] = await Promise.all([
         this.api.getDocuments(
-          `?id__in=${top.join(",")}&fields=id,title,created_date,correspondent,document_type,tags&page_size=${top.length}`
+          `?id__in=${top.join(",")}&fields=id,title,created_date,correspondent,document_type,tags${retractedId === undefined ? "" : ",custom_fields"}&page_size=${top.length}`
         ),
         this.api.getTags(),
         this.api.getCorrespondents(),
@@ -185,6 +193,13 @@ export class SemanticSearch {
           correspondent: d.correspondent ? corrNames.get(d.correspondent) ?? null : null,
           document_type: d.document_type ? typeNames.get(d.document_type) ?? null : null,
           tags: (d.tags || []).map((t) => tagNames.get(t) ?? String(t)),
+          retracted:
+            retractedId === undefined
+              ? null
+              : (() => {
+                  const v = d.custom_fields?.find((c) => c.field === retractedId)?.value;
+                  return typeof v === "boolean" ? v : null;
+                })(),
         });
       }
     }

@@ -1,5 +1,5 @@
 import type { PaperlessAPI } from "../api/PaperlessAPI.js";
-import type { Document } from "../api/types.js";
+import type { CustomField, Document } from "../api/types.js";
 import { createDocument } from "./mocks/paperlessApi.js";
 
 const page = <T>(results: T[], next: boolean) => ({
@@ -24,6 +24,9 @@ export class FakePaperless {
     { id: 1, name: "statistics" },
     { id: 2, name: "household" },
   ];
+  customFields: CustomField[] = [{ id: 1, name: "Authors", data_type: "string", document_count: 0 }];
+  /** Every bulk_edit call, in order (they are also applied to `docs`). */
+  bulkEdits: Array<{ documents: number[]; method: string; parameters: Record<string, any> }> = [];
 
   add(overrides: Partial<Document> & { id: number }): Document {
     const doc = createDocument({ modified: new Date(Date.now()).toISOString(), ...overrides });
@@ -83,7 +86,30 @@ export class FakePaperless {
       getTags: list(self.tags),
       getCorrespondents: list([{ id: 1, name: "Journal of Statistics" }]),
       getDocumentTypes: list([{ id: 1, name: "Paper" }]),
-      getCustomFields: async () => page([{ id: 1, name: "Authors", data_type: "string" }], false),
+      getCustomFields: async () => page(self.customFields, false),
+      createCustomField: async (data: { name: string; data_type: string }) => {
+        const f = { id: Math.max(0, ...self.customFields.map((c) => c.id)) + 1, document_count: 0, ...data };
+        self.customFields.push(f);
+        return f;
+      },
+      createTag: async (data: { name: string }) => {
+        const t = { id: Math.max(0, ...self.tags.map((c) => c.id)) + 1, ...data };
+        self.tags.push(t);
+        return t;
+      },
+      bulkEditDocuments: async (documents: number[], method: string, parameters: Record<string, any> = {}) => {
+        self.bulkEdits.push({ documents, method, parameters });
+        for (const id of documents) {
+          const d = self.docs.get(id)!;
+          if (method === "add_tag") d.tags = [...new Set([...d.tags, parameters.tag])];
+          if (method === "modify_custom_fields") {
+            for (const [field, value] of Object.entries(parameters.add_custom_fields ?? {})) {
+              d.custom_fields = [...d.custom_fields.filter((c) => c.field !== Number(field)), { field: Number(field), value: value as any }];
+            }
+          }
+        }
+        return { result: "OK" };
+      },
     } as unknown as PaperlessAPI;
   }
 }

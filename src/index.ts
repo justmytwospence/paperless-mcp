@@ -15,6 +15,9 @@ import { RequestPolicy } from "./api/requestPolicy.js";
 import * as config from "./config.js";
 import { type Library, loadLibraries } from "./libraries.js";
 import type { Embedder } from "./search/embed.js";
+import { CitationService } from "./enrich/citations.js";
+import { Enricher } from "./enrich/enricher.js";
+import { OpenAlexClient } from "./enrich/openalex.js";
 import { SemanticSearch } from "./search/search.js";
 import { VectorStore } from "./search/store.js";
 import { Syncer } from "./search/sync.js";
@@ -74,6 +77,10 @@ const served: Served[] = libraries.map((library) => {
   }
 
   let search: Promise<SemanticSearch> | undefined;
+  let citations: CitationService | undefined;
+  const openalex = library.dataDir ? library.openalex : undefined;
+  const openalexClient = openalex ? new OpenAlexClient(config.OPENALEX_API_KEY) : undefined;
+  if (openalex && openalexClient) citations = new CitationService(api, openalexClient, openalex);
   if (library.dataDir) {
     const dataDir = library.dataDir;
     search = (async () => {
@@ -83,11 +90,18 @@ const served: Served[] = libraries.map((library) => {
         chunkTokens: config.CHUNK_TOKENS,
         overlapTokens: config.CHUNK_OVERLAP_TOKENS,
         log: (m) => console.error(`[${library.name}] ${m}`),
+        enricher:
+          openalex && openalexClient
+            ? new Enricher(api, store, openalexClient, openalex, {
+                canSearch: Boolean(config.OPENALEX_API_KEY),
+                log: (m) => console.error(`[${library.name}] ${m}`),
+              })
+            : undefined,
       });
       entry.syncer = syncer;
       syncer.start(config.SYNC_INTERVAL_MINUTES, config.RECONCILE_INTERVAL_MINUTES);
       console.error(`library ${library.name}: semantic search (${e.model}), index ${dataDir}`);
-      return new SemanticSearch(api, store, e, () => syncer.getStatus());
+      return new SemanticSearch(api, store, e, () => syncer.getStatus(), openalex?.retractedField);
     })();
     // A failed model load must not take the rest of the server down; the tool
     // reports the error instead.
@@ -103,6 +117,7 @@ const served: Served[] = libraries.map((library) => {
     library: { name: library.name, description: library.description },
     uploadRoot: library.uploadRoot,
     toolsets: library.toolsets,
+    citations,
   });
   return entry;
 });

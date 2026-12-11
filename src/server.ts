@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/server";
 import type { PaperlessAPI } from "./api/PaperlessAPI.js";
+import type { CitationService } from "./enrich/citations.js";
 import { registerDocumentResources } from "./resources/documents.js";
 import { TOOLSETS, type Toolset } from "./libraries.js";
 import { registerLibraryResources } from "./resources/library.js";
@@ -9,6 +10,7 @@ import type { SyncStatus } from "./search/sync.js";
 import type { SemanticSearch } from "./search/search.js";
 import { registerDocumentTools } from "./tools/documents.js";
 import { registerFileUploadTools } from "./tools/fileUpload.js";
+import { registerCitationTools } from "./tools/citations.js";
 import { registerPageTools } from "./tools/pages.js";
 import { registerNoteTools } from "./tools/notes.js";
 import { registerSemanticSearchTools } from "./tools/semanticSearch.js";
@@ -33,6 +35,8 @@ export interface ServerContext {
   scoped?: boolean;
   /** The tool groups offered (default: all). */
   toolsets?: Set<Toolset>;
+  /** Present when the library is enriched from OpenAlex: enables the citation tools. */
+  citations?: CitationService;
 }
 
 /**
@@ -54,6 +58,7 @@ export function createServerFactory(ctx: ServerContext): () => McpServer {
     if (ctx.search) registerSemanticSearchTools(server, ctx.search);
     registerDocumentTools(server, ctx.api);
     registerPageTools(server, ctx.api);
+    if (ctx.citations) registerCitationTools(server, ctx.citations);
     registerDocumentResources(server, ctx.api);
     registerLibraryResources(server, ctx, instructions, () => indexState);
     registerWorkflowPrompts(server, ctx);
@@ -75,7 +80,8 @@ function buildInstructions(ctx: ServerContext): string {
       ? "A Paperless-ngx library limited to some document types: only those documents exist here, and uploads are filed into it."
       : "Paperless-ngx document library.";
   const finding = semantic
-    ? "To find documents about a topic, start with semantic_search (meaning, not exact words; returns matching passages). Use query_documents for exact phrases, titles and structured filters, and get_document_content to read a document (in slices for long ones). get_document_page shows a page as an image, for tables, figures and equations the text garbles; passages carry page and section."
+    ? "To find documents about a topic, start with semantic_search (meaning, not exact words; returns matching passages). Use query_documents for exact phrases, titles and structured filters, and get_document_content to read a document (in slices for long ones). get_document_page shows a page as an image, for tables, figures and equations the text garbles; passages carry page and section." +
+      (ctx.citations ? " get_citations and citation_gaps answer what a paper cites, what in this library cites it, and which often-cited papers are missing (from OpenAlex)." : "")
     : "To find documents, use query_documents (full-text and structured filters), then get_document_content to read one.";
   const has = (t: Toolset) => (ctx.toolsets ?? new Set(TOOLSETS)).has(t);
   return [

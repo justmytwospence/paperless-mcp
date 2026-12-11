@@ -1,0 +1,111 @@
+// A small OpenAlex client: look a work up by DOI (free), find one by title, and read
+// many by id. The key is optional but raises the daily budget tenfold; a title
+// search costs ten times a lookup, so the enricher only searches when it has one.
+
+export const WORK_SELECT =
+  "id,doi,title,publication_year,authorships,primary_location,cited_by_count,is_retracted,abstract_inverted_index,referenced_works,open_access";
+
+export interface OpenAlexWork {
+  id: string;
+  doi?: string | null;
+  title?: string | null;
+  publication_year?: number | null;
+  authorships?: Array<{ author?: { display_name?: string } }>;
+  primary_location?: { source?: { display_name?: string } | null } | null;
+  cited_by_count?: number;
+  is_retracted?: boolean;
+  abstract_inverted_index?: Record<string, number[]> | null;
+  referenced_works?: string[];
+  open_access?: { oa_url?: string | null } | null;
+}
+
+export const normTitle = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+
+/** Whether two titles name the same work (OCR and cleaning leave small differences). */
+export function titlesMatch(a: string, b: string): boolean {
+  const na = normTitle(a);
+  const nb = normTitle(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const [short, long] = na.length <= nb.length ? [na, nb] : [nb, na];
+  if (short.length >= 20 && long.includes(short)) return true;
+  const ta = new Set(na.split(" "));
+  const tb = new Set(nb.split(" "));
+  const shared = [...ta].filter((t) => tb.has(t)).length;
+  return shared / (ta.size + tb.size - shared) >= 0.8;
+}
+
+export function abstractText(inverted: Record<string, number[]> | null | undefined): string | null {
+  if (!inverted) return null;
+  const words: string[] = [];
+  for (const [word, positions] of Object.entries(inverted)) for (const p of positions) words[p] = word;
+  const text = words.filter((w) => w !== undefined).join(" ").trim();
+  return text || null;
+}
+
+/** Author names for a 128-character Paperless string field, shortened with "et al." */
+export function formatAuthors(names: string[], max = 128): string {
+  const all = names.join(", ");
+  if (all.length <= max) return all;
+  const tail = ", et al.";
+  let out = "";
+  for (const n of names) {
+    const next = out ? `${out}, ${n}` : n;
+    if (next.length + tail.length > max) break;
+    out = next;
+  }
+  return out ? out + tail : names[0].slice(0, max);
+}
+
+export const bareDoi = (v: string) =>
+  v.trim().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i, "").toLowerCase();
+
+/** "https://openalex.org/W123" -> "W123". */
+export const shortId = (id: string) => id.replace(/^.*\//, "");
+
+export class OpenAlexClient {
+  constructor(
+    private readonly apiKey: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly base = "https://api.openalex.org",
+    private readonly timeoutMs = 20_000
+  ) {}
+
+  private async get<T>(pathAndQuery: string): Promise<T | null> {
+    const res = await this.fetchImpl(`${this.base}${pathAndQuery}`, {
+      headers: { Accept: "application/json", ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}) },
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`OpenAlex ${res.status}`);
+    return (await res.json()) as T;
+  }
+
+  /** By OpenAlex id ("W123" or its URL) or by DOI ("doi:10.1/x"). Null when unknown. */
+  getWork(idOrDoi: string): Promise<OpenAlexWork | null> {
+    const ref = idOrDoi.startsWith("doi:") ? `doi:${encodeURI(idOrDoi.slice(4))}` : shortId(idOrDoi);
+    return this.get<OpenAlexWork>(`/works/${ref}?select=${WORK_SELECT}`);
+  }
+
+  /** The first search result whose title is the query's, or null. */
+  async searchTitle(title: string, year: number | null): Promise<OpenAlexWork | null> {
+    const filter = year ? `&filter=publication_year:${year - 1}-${year + 1}` : "";
+    const res = await this.get<{ results: OpenAlexWork[] }>(
+      `/works?search=${encodeURIComponent(title)}&per_page=5&select=${WORK_SELECT}${filter}`
+    );
+    const want = normTitle(title);
+    return res?.results.find((w) => w.title && normTitle(w.title) === want) ?? null;
+  }
+
+  async worksByIds(ids: string[], select: string): Promise<OpenAlexWork[]> {
+    const out: OpenAlexWork[] = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const batch = ids.slice(i, i + 100).map(shortId);
+      const res = await this.get<{ results: OpenAlexWork[] }>(
+        `/works?filter=openalex:${batch.join("|")}&per_page=100&select=${select}`
+      );
+      out.push(...(res?.results ?? []));
+    }
+    return out;
+  }
+}

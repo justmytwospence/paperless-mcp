@@ -141,6 +141,10 @@ export class VectorStore {
        ON CONFLICT(doc_id) DO UPDATE SET status = excluded.status, openalex_id = excluded.openalex_id, checked_at = excluded.checked_at`
     );
     s("staleEnrichments", "SELECT doc_id FROM enrichment WHERE checked_at < ? ORDER BY checked_at LIMIT ?");
+    s(
+      "staleEnrichmentsStatus",
+      "SELECT doc_id FROM enrichment WHERE checked_at < ? AND status = ? ORDER BY checked_at LIMIT ?"
+    );
     s("delEnrichment", "DELETE FROM enrichment WHERE doc_id = ?");
     s("insVec", "INSERT INTO vecs (rowid, embedding) VALUES (?, ?)");
     s(
@@ -260,9 +264,14 @@ export class VectorStore {
     this.stmts.setEnrichment.run(rec.doc_id, rec.status, rec.openalex_id, rec.checked_at);
   }
 
-  /** Documents whose enrichment was last checked before `beforeIso`, oldest first. */
-  staleEnrichments(beforeIso: string, limit: number): number[] {
-    return (this.stmts.staleEnrichments.all(beforeIso, limit) as Array<{ doc_id: number }>).map((r) => Number(r.doc_id));
+  /** Documents whose enrichment was last checked before `beforeIso` (with `status`, if given), oldest first. */
+  staleEnrichments(beforeIso: string, limit: number, status?: string): number[] {
+    const rows = (
+      status === undefined
+        ? this.stmts.staleEnrichments.all(beforeIso, limit)
+        : this.stmts.staleEnrichmentsStatus.all(beforeIso, status, limit)
+    ) as Array<{ doc_id: number }>;
+    return rows.map((r) => Number(r.doc_id));
   }
 
   /** Nearest chunks across the whole index. */
