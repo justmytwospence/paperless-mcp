@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.5.2
+
+- OpenAlex title matching is lenient enough for real title drift: titles compare without
+  spaces or punctuation ("Harness2" and "Harness^2"), and match when 60% of the shorter
+  title's words are in the other, so reworded titles and preprint/published versions are no
+  longer tagged for review. Titles of fewer than three words still need a near-exact match.
+
 ## 3.5.1
 
 - `get_document_page` with an `offset` now finds the page of text whose columns Paperless
