@@ -14,6 +14,7 @@ export function registerSemanticSearchTools(server: McpServer, search: Promise<S
       "use your exact words; use query_documents for exact phrases, titles, or structured filters. Results combine a " +
       "vector index of every document's full text, metadata and notes with Paperless's keyword search (hybrid: true). " +
       "Passages are excerpts: read more with get_document_content using a passage's offset. " +
+      "Passages carry page (when known), page_url and section; results are re-scored by a local cross-encoder. " +
       "'index' reports coverage; while it is still building, a missing document may just not be indexed yet." +
       LINK_GUIDANCE,
     {
@@ -37,6 +38,14 @@ export function registerSemanticSearchTools(server: McpServer, search: Promise<S
         .max(4000)
         .optional()
         .describe("Truncate each passage to this many characters (default 600)."),
+      rerank: z
+        .boolean()
+        .optional()
+        .describe("Cross-encoder re-scoring of the top candidates (default true). false: fusion ranking only, faster."),
+      include_references: z
+        .boolean()
+        .optional()
+        .describe("Also match reference-list passages (default false: bibliography entries are left out)."),
       tag_ids: z.array(z.number().int()).optional().describe("Only documents with all of these tags."),
       correspondent_id: z.number().int().optional(),
       document_type_id: z.number().int().optional(),

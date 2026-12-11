@@ -8,6 +8,8 @@ export interface Embedder {
   embedQuery(text: string): Promise<Float32Array>;
   /** Chunks and embeds a document's changed parts (see prepareChunks). */
   prepare(input: PrepareInput): Promise<StoredChunk[]>;
+  /** Cross-encoder relevance logits of `texts` for `query` (higher is better); absent when disabled. */
+  rerank?(query: string, texts: string[]): Promise<number[]>;
   close?(): Promise<void>;
 }
 
@@ -17,6 +19,41 @@ export interface LocalEmbedder extends Embedder, TokenEmbedder {}
 // bge-*-en-v1.5 is trained asymmetrically: queries carry this instruction,
 // passages do not.
 const BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: ";
+
+export type Reranker = (query: string, texts: string[]) => Promise<number[]>;
+
+/**
+ * A local cross-encoder (int8 ONNX, CPU): scores query/passage pairs together, which
+ * ranks far better than comparing independent embeddings, at a cost that only
+ * suits a few dozen passages per search. Inputs are cut to 256 tokens.
+ */
+export async function loadReranker(model: string, threads: number, localModelDir?: string): Promise<Reranker> {
+  const { AutoTokenizer, AutoModelForSequenceClassification, env } = await import("@huggingface/transformers");
+  if (localModelDir) {
+    env.localModelPath = localModelDir;
+    env.allowRemoteModels = false;
+  }
+  const tokenizer = await AutoTokenizer.from_pretrained(model);
+  const net = await AutoModelForSequenceClassification.from_pretrained(model, {
+    dtype: "q8",
+    session_options: { intraOpNumThreads: threads, interOpNumThreads: 1 },
+  });
+  return async (query, texts) => {
+    const scores: number[] = [];
+    for (let i = 0; i < texts.length; i += 8) {
+      const batch = texts.slice(i, i + 8);
+      const inputs = tokenizer(new Array(batch.length).fill(query), {
+        text_pair: batch,
+        padding: true,
+        truncation: true,
+        max_length: 256,
+      });
+      const { logits } = await net(inputs);
+      scores.push(...Array.from(logits.data as Float32Array).slice(0, batch.length));
+    }
+    return scores;
+  };
+}
 
 /**
  * Local ONNX embeddings through transformers.js. CPU only, no network after the

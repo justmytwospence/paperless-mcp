@@ -12,16 +12,21 @@ export interface WorkerInit {
   cacheDir: string;
   threads: number;
   localModelDir?: string;
+  /** Cross-encoder to load on the first rerank request; unset disables reranking. */
+  rerankModel?: string;
 }
 
-type Request = { op: "query"; text: string } | { op: "prepare"; input: PrepareInput };
+type Request =
+  | { op: "query"; text: string }
+  | { op: "prepare"; input: PrepareInput }
+  | { op: "rerank"; query: string; texts: string[] };
 
 export type WorkerRequest = Request & { id: number };
 
 export type WorkerResponse =
   | { type: "ready"; dims: number }
   | { type: "fatal"; error: string }
-  | { type: "result"; id: number; vector?: Float32Array; chunks?: StoredChunk[] }
+  | { type: "result"; id: number; vector?: Float32Array; chunks?: StoredChunk[]; scores?: number[] }
   | { type: "error"; id: number; error: string };
 
 type Pending = { resolve: (value: any) => void; reject: (err: Error) => void };
@@ -69,7 +74,7 @@ export async function loadWorkerEmbedder(init: WorkerInit): Promise<Embedder> {
         if (!p) return;
         pending.delete(msg.id);
         if (msg.type === "error") p.reject(new Error(msg.error));
-        else p.resolve(msg.vector ?? msg.chunks);
+        else p.resolve(msg.vector ?? msg.chunks ?? msg.scores);
       });
       w.on("error", (err) => {
         reject(err);
@@ -105,6 +110,9 @@ export async function loadWorkerEmbedder(init: WorkerInit): Promise<Embedder> {
     dims,
     embedQuery: (text) => call<Float32Array>({ op: "query", text }),
     prepare: (input) => call<StoredChunk[]>({ op: "prepare", input }),
+    ...(init.rerankModel
+      ? { rerank: (query: string, texts: string[]) => call<number[]>({ op: "rerank", query, texts }) }
+      : {}),
     close: async () => {
       closed = true;
       failAll(new Error("embedder is closed"));

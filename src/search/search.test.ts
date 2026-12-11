@@ -235,3 +235,52 @@ test("without matching form feeds, passages have a section but no page", async (
   assert.equal(res.results[0].passages[0].page_url, null);
   assert.equal(res.results[0].passages[0].section, "Abstract");
 });
+
+test("reference-list passages are left out unless asked for", async () => {
+  const { syncer, search, paperless } = setup();
+  paperless.add({
+    id: 4,
+    title: "Quokka survey",
+    content: `Abstract\nA short survey of other things entirely.\nReferences\nQuokkas of Rottnest quokka habitat quokka counts (2001).`,
+  });
+  await syncer.reconcile();
+  const plain = await search.search({ query: "quokka habitat counts", hybrid: false, rerank: false });
+  assert.ok(plain.results.find((r) => r.id === 4)!.passages.every((p) => p.section_kind !== "references"));
+  const withRefs = await search.search({ query: "quokka habitat counts", hybrid: false, rerank: false, include_references: true });
+  assert.equal(withRefs.results[0].id, 4);
+  assert.equal(withRefs.results[0].passages[0].section_kind, "references");
+});
+
+test("the cross-encoder decides the order, and rerank: false keeps fusion order", async () => {
+  const { syncer, search, paperless, embedder } = setup();
+  // Close in meaning to the query, but the second says exactly what was asked.
+  paperless.add({ id: 4, title: "Fusion favourite", content: "Notes on sampler convergence. Chains converge sometimes, say sampler people." });
+  paperless.add({ id: 5, title: "Cross-encoder favourite", content: "Why do short chains converge so quickly? Short chains converge quickly under sampler warmup." });
+  await syncer.reconcile();
+  const q = "why do short chains converge quickly";
+  const plain = await search.search({ query: q, hybrid: false, rerank: false });
+  assert.equal(plain.reranked, false);
+  assert.equal(embedder.reranked.length, 0);
+  const re = await search.search({ query: q, hybrid: false });
+  assert.equal(re.reranked, true);
+  assert.equal(re.results[0].id, 5);
+  assert.ok(re.results[0].rerank_score! > 0.5);
+  assert.ok(re.results[0].passages[0].rerank_score !== null);
+  // Candidates were read beyond `limit`, but only `limit` come back.
+  const one = await search.search({ query: q, hybrid: false, limit: 1 });
+  assert.equal(one.results.length, 1);
+  assert.equal(one.results[0].id, 5);
+  assert.ok(embedder.reranked.at(-1)!.length > 1);
+});
+
+test("a reranker that fails leaves fusion results and a warning", async () => {
+  const { syncer, paperless, embedder, store } = setup();
+  await syncer.reconcile();
+  embedder.rerank = async () => { throw new Error("model gone"); };
+  const search = new SemanticSearch(paperless.api, store, embedder, () => syncer.getStatus());
+  const res = await search.search({ query: "hierarchical priors partial pooling", hybrid: false });
+  assert.equal(res.reranked, false);
+  assert.equal(res.results[0].id, 1);
+  assert.deepEqual(res.warnings, ["Reranker unavailable; results use fusion ranking."]);
+  assert.equal(res.results[0].passages[0].rerank_score, null);
+});

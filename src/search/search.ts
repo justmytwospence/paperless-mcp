@@ -1,3 +1,4 @@
+import * as config from "../config.js";
 import type { PaperlessAPI } from "../api/PaperlessAPI.js";
 import { documentUrl, pageUrl } from "../api/documentLinks.js";
 import type { Embedder } from "./embed.js";
@@ -15,6 +16,10 @@ export interface SemanticSearchArgs {
   document_type_id?: number;
   created_after?: string;
   created_before?: string;
+  /** Re-score the best passages with the cross-encoder (default true, when one is loaded). */
+  rerank?: boolean;
+  /** Also match passages from reference lists (default false). */
+  include_references?: boolean;
 }
 
 export interface Passage {
@@ -30,6 +35,8 @@ export interface Passage {
   section: string | null;
   section_kind: string | null;
   similarity: number;
+  /** Cross-encoder relevance (0..1) when the passage was re-scored. */
+  rerank_score: number | null;
 }
 
 export interface SearchResult {
@@ -44,6 +51,8 @@ export interface SearchResult {
   similarity: number | null;
   keyword_rank: number | null;
   matched_by: Array<"semantic" | "keyword">;
+  /** Cross-encoder relevance (0..1) of the document's best passage, when re-scored. */
+  rerank_score: number | null;
   passages: Passage[];
 }
 
@@ -61,7 +70,7 @@ function filterQuery(args: SemanticSearchArgs): string | null {
   return q.toString() || null;
 }
 
-function trimPassage(hit: ChunkHit, maxChars: number): Passage {
+function trimPassage(hit: ChunkHit, maxChars: number): Omit<Passage, "rerank_score"> {
   const text = hit.text.length > maxChars ? `${hit.text.slice(0, maxChars).trimEnd()} ...` : hit.text;
   return {
     text,
@@ -100,12 +109,14 @@ export class SemanticSearch {
       allowed = (res.results || []).map((d) => d.id);
     }
 
+    const includeRefs = args.include_references ?? false;
+    const keep = (h: ChunkHit) => includeRefs || h.section_kind !== "references";
+
     const queryVec = await this.embedder.embedQuery(args.query);
-    const pool = limit * 8;
-    const hits =
-      allowed === null
-        ? this.store.nearest(queryVec, pool)
-        : this.store.nearestWithin(queryVec, allowed, pool);
+    const pool = limit * 16;
+    const hits = (
+      allowed === null ? this.store.nearest(queryVec, pool) : this.store.nearestWithin(queryVec, allowed, pool)
+    ).filter(keep);
 
     const vectorRank = new Map<number, { rank: number; similarity: number }>();
     for (const h of hits) {
@@ -129,23 +140,28 @@ export class SemanticSearch {
     }
 
     const ids = new Set([...vectorRank.keys(), ...keywordRank.keys()]);
-    const scored = [...ids]
+    const fused = [...ids]
       .map((id) => {
         const v = vectorRank.get(id);
         const k = keywordRank.get(id);
         const score = (v ? 1 / (RRF_K + v.rank) : 0) + (k ? 1 / (RRF_K + k) : 0);
         return { id, v, k, score };
       })
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit);
+      .sort((a, b) => b.score - a.score);
 
-    const top = scored.map((s) => s.id);
-    const passages = new Map<number, ChunkHit[]>();
-    if (perDoc > 0 && top.length) {
-      for (const hit of this.store.nearestWithin(queryVec, top, top.length * 50)) {
-        const list = passages.get(hit.doc_id) ?? [];
-        if (list.length < perDoc) list.push(hit);
-        passages.set(hit.doc_id, list);
+    // With a reranker, more candidates than asked for are read, so a passage the
+    // cross-encoder likes can lift its document into the answer.
+    const rerank = this.embedder.rerank && args.rerank !== false ? this.embedder.rerank.bind(this.embedder) : undefined;
+    const candidates = fused.slice(0, rerank ? Math.max(limit, Math.min(limit * 3, 30)) : limit);
+
+    const top = candidates.map((s) => s.id);
+    // Every candidate's chunks by similarity, best first.
+    const chunksByDoc = new Map<number, ChunkHit[]>();
+    if (top.length) {
+      for (const hit of this.store.nearestWithin(queryVec, top, top.length * 50).filter(keep)) {
+        const list = chunksByDoc.get(hit.doc_id) ?? [];
+        list.push(hit);
+        chunksByDoc.set(hit.doc_id, list);
       }
     }
 
@@ -172,12 +188,68 @@ export class SemanticSearch {
         });
       }
     }
+    // A document missing from Paperless's answer was deleted (or hidden) since
+    // it was indexed: leave it out rather than return a dead link.
+    const live = candidates.filter((s) => details.has(s.id));
 
-    const results: SearchResult[] = scored
-      // A document missing from Paperless's answer was deleted (or hidden) since
-      // it was indexed: leave it out rather than return a dead link.
-      .filter((s) => details.has(s.id))
-      .map((s) => ({
+    // Cross-encoder scores per chunk id (logits), for each candidate's two best chunks.
+    const chunkScore = new Map<number, number>();
+    let reranked = false;
+    if (rerank && live.length) {
+      const pairs: ChunkHit[] = [];
+      for (const s of live) pairs.push(...(chunksByDoc.get(s.id) ?? []).slice(0, 2));
+      const sent = pairs.sort((a, b) => b.similarity - a.similarity).slice(0, config.RERANK_CANDIDATES);
+      try {
+        const scores = await rerank(
+          args.query,
+          sent.map((h) => `${details.get(h.doc_id).title}\n${h.section ? `${h.section}\n` : ""}${h.text}`)
+        );
+        sent.forEach((h, i) => chunkScore.set(h.chunk_id, scores[i]));
+        reranked = true;
+      } catch {
+        warnings.push("Reranker unavailable; results use fusion ranking.");
+      }
+    }
+
+    const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
+    const docRerank = (id: number): number | null => {
+      let best: number | null = null;
+      for (const h of chunksByDoc.get(id) ?? []) {
+        const sc = chunkScore.get(h.chunk_id);
+        if (sc !== undefined && (best === null || sc > best)) best = sc;
+      }
+      return best;
+    };
+    const ordered = reranked
+      ? [...live].sort((a, b) => {
+          const ra = docRerank(a.id);
+          const rb = docRerank(b.id);
+          if (ra !== null && rb !== null) return rb - ra;
+          if (ra !== null) return -1;
+          if (rb !== null) return 1;
+          return b.score - a.score;
+        })
+      : live;
+
+    const results: SearchResult[] = ordered.slice(0, limit).map((s) => {
+      const chunks = chunksByDoc.get(s.id) ?? [];
+      // Scored passages first (best by the cross-encoder), then the nearest of the rest.
+      const picked = [...chunks]
+        .sort((a, b) => {
+          const sa = chunkScore.get(a.chunk_id);
+          const sb = chunkScore.get(b.chunk_id);
+          if (sa !== undefined && sb !== undefined) return sb - sa;
+          if (sa !== undefined) return -1;
+          if (sb !== undefined) return 1;
+          return b.similarity - a.similarity;
+        })
+        .slice(0, perDoc)
+        .map((h) => {
+          const sc = chunkScore.get(h.chunk_id);
+          return { ...trimPassage(h, passageChars), rerank_score: sc === undefined ? null : Number(sigmoid(sc).toFixed(4)) };
+        });
+      const best = docRerank(s.id);
+      return {
         id: s.id,
         ...details.get(s.id),
         web_url: documentUrl(s.id),
@@ -185,13 +257,16 @@ export class SemanticSearch {
         similarity: s.v ? Number(s.v.similarity.toFixed(4)) : null,
         keyword_rank: s.k ?? null,
         matched_by: [...(s.v ? ["semantic" as const] : []), ...(s.k ? ["keyword" as const] : [])],
-        passages: (passages.get(s.id) || []).map((h) => trimPassage(h, passageChars)),
-      }));
+        rerank_score: best === null ? null : Number(sigmoid(best).toFixed(4)),
+        passages: perDoc > 0 ? picked : [],
+      };
+    });
 
     const st = this.status();
     return {
       query: args.query,
       results,
+      reranked,
       warnings,
       index: {
         documents_indexed: st.documents_indexed,

@@ -43,6 +43,7 @@ const sharedEmbedder = () =>
     cacheDir: path.join(config.DATA_DIR || "/tmp/paperless-mcp", "models"),
     threads: config.EMBED_THREADS,
     localModelDir: config.MODEL_DIR || undefined,
+    rerankModel: config.RERANK_MODEL || undefined,
   }));
 
 interface Served {

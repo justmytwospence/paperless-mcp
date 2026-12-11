@@ -47,3 +47,26 @@ test(
     }
   }
 );
+
+test(
+  "the worker reranks through the cross-encoder",
+  { skip: !process.env.PAPERLESS_MCP_MODEL_TESTS },
+  async () => {
+    const worker = await loadWorkerEmbedder({
+      model: "Xenova/bge-small-en-v1.5",
+      cacheDir: path.join(tmpdir(), "pmcp-models"),
+      threads: 1,
+      localModelDir: process.env.PAPERLESS_MCP_MODEL_DIR,
+      rerankModel: "Xenova/ms-marco-MiniLM-L-6-v2",
+    });
+    try {
+      const [good, bad] = await worker.rerank!("short MCMC chains convergence", [
+        "A convergence diagnostic for many short Markov chain Monte Carlo chains.",
+        "Peak oxygen uptake and mortality in a cohort.",
+      ]);
+      assert.ok(good > bad);
+    } finally {
+      await worker.close?.();
+    }
+  }
+);
