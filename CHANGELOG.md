@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.5.1
+
+- `get_document_page` with an `offset` now finds the page of text whose columns Paperless
+  welded together line by line (two-column papers): when the passage is not contiguous in
+  the PDF, pages are voted on by the word runs they contain.
+
 ## 3.5.0
 
 - Libraries can be limited to `toolsets` (search, read, citations, file, notes, organize),
