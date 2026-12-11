@@ -1,5 +1,5 @@
 import type { PaperlessAPI } from "../api/PaperlessAPI.js";
-import { documentUrl } from "../api/documentLinks.js";
+import { documentUrl, pageUrl } from "../api/documentLinks.js";
 import type { Embedder } from "./embed.js";
 import type { ChunkHit, VectorStore } from "./store.js";
 import type { SyncStatus } from "./sync.js";
@@ -24,6 +24,11 @@ export interface Passage {
   /** Character offset in the document content, for get_document_content. */
   offset: number | null;
   length: number | null;
+  /** 1-based page, when the document's text could be paged. */
+  page: number | null;
+  page_url: string | null;
+  section: string | null;
+  section_kind: string | null;
   similarity: number;
 }
 
@@ -64,6 +69,10 @@ function trimPassage(hit: ChunkHit, maxChars: number): Passage {
     chunk_no: hit.chunk_no,
     offset: hit.start,
     length: hit.start === null || hit.end === null ? null : hit.end - hit.start,
+    page: hit.page,
+    page_url: pageUrl(hit.doc_id, hit.page),
+    section: hit.section,
+    section_kind: hit.section_kind,
     similarity: Number(hit.similarity.toFixed(4)),
   };
 }

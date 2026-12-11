@@ -1,4 +1,6 @@
 import { chunkText } from "./chunk.js";
+import { pageAt, pageStarts } from "./pages.js";
+import { detectHeadings, sectionAt } from "./sections.js";
 import type { StoredChunk } from "./store.js";
 
 /** What indexing one document needs from the model: its changed parts, chunked and embedded. */
@@ -10,6 +12,8 @@ export interface PrepareInput {
   content: string | null;
   chunkTokens: number;
   overlapTokens: number;
+  /** Paperless's page count; with it, content chunks get page numbers when the text can be paged. */
+  pageCount?: number | null;
   batchSize?: number;
 }
 
@@ -27,7 +31,8 @@ export interface TokenEmbedder {
 export async function prepareChunks(input: PrepareInput, model: TokenEmbedder): Promise<StoredChunk[]> {
   const count = (t: string) => model.countTokens(t);
   const titlePrefix = `${input.title}\n\n`;
-  const budget = Math.max(64, input.chunkTokens - count(titlePrefix));
+  // 32 tokens are kept back for the section line embedded with each chunk.
+  const budget = Math.max(64, input.chunkTokens - count(titlePrefix) - 32);
   const chunks: Array<Omit<StoredChunk, "embedding"> & { embedText: string }> = [];
 
   if (input.meta !== null) {
@@ -42,25 +47,42 @@ export async function prepareChunks(input: PrepareInput, model: TokenEmbedder): 
         start: null,
         end: null,
         text: c.text,
+        page: null,
+        section: null,
+        section_kind: null,
         embedText: i === 0 ? c.text : titlePrefix + c.text,
       })
     );
   }
   if (input.content !== null) {
-    chunkText(input.content, {
-      maxTokens: budget,
-      overlapTokens: input.overlapTokens,
-      countTokens: count,
-    }).forEach((c, i) =>
-      chunks.push({
-        chunk_no: i,
-        kind: "content",
-        start: c.start,
-        end: c.end,
-        text: c.text,
-        embedText: titlePrefix + c.text,
-      })
-    );
+    const content = input.content;
+    const headings = detectHeadings(content);
+    const starts = pageStarts(content, input.pageCount);
+    // Chunks never cross a heading, so each carries exactly one section label.
+    const cuts = [...new Set([0, ...headings.map((h) => h.offset).filter((o) => o > 0), content.length])];
+    let chunkNo = 0;
+    for (let k = 0; k + 1 < cuts.length; k++) {
+      const base = cuts[k];
+      for (const c of chunkText(content.slice(base, cuts[k + 1]), {
+        maxTokens: budget,
+        overlapTokens: input.overlapTokens,
+        countTokens: count,
+      })) {
+        const start = base + c.start;
+        const { section, kind } = sectionAt(headings, start);
+        chunks.push({
+          chunk_no: chunkNo++,
+          kind: "content",
+          start,
+          end: base + c.end,
+          text: c.text,
+          page: pageAt(starts, start),
+          section,
+          section_kind: kind,
+          embedText: section ? `${input.title}\n${section}\n\n${c.text}` : titlePrefix + c.text,
+        });
+      }
+    }
   }
 
   const batch = input.batchSize ?? 8;

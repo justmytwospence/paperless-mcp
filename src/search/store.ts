@@ -12,6 +12,11 @@ export interface StoredChunk {
   start: number | null;
   end: number | null;
   text: string;
+  /** 1-based page of a content chunk, when the document's text can be paged. */
+  page: number | null;
+  /** The heading the chunk sits under, and its canonical kind ("methods", "references", ...). */
+  section: string | null;
+  section_kind: string | null;
   embedding: Float32Array;
 }
 
@@ -31,10 +36,20 @@ export interface ChunkHit {
   start: number | null;
   end: number | null;
   text: string;
+  page: number | null;
+  section: string | null;
+  section_kind: string | null;
   similarity: number;
 }
 
-const SCHEMA_VERSION = "1";
+export interface EnrichmentRecord {
+  doc_id: number;
+  status: string;
+  openalex_id: string | null;
+  checked_at: string;
+}
+
+const SCHEMA_VERSION = "2";
 
 /**
  * The vector index: one row per chunk in `chunks`, its embedding in the sqlite-vec
@@ -68,6 +83,7 @@ export class VectorStore {
       DROP TABLE IF EXISTS vecs;
       DROP TABLE IF EXISTS chunks;
       DROP TABLE IF EXISTS docs;
+      DROP TABLE IF EXISTS enrichment;
       DELETE FROM meta;
       CREATE TABLE docs (
         doc_id INTEGER PRIMARY KEY,
@@ -84,7 +100,16 @@ export class VectorStore {
         kind TEXT NOT NULL,
         start INTEGER,
         "end" INTEGER,
-        text TEXT NOT NULL
+        text TEXT NOT NULL,
+        page INTEGER,
+        section TEXT,
+        section_kind TEXT
+      );
+      CREATE TABLE enrichment (
+        doc_id INTEGER PRIMARY KEY,
+        status TEXT NOT NULL,
+        openalex_id TEXT,
+        checked_at TEXT NOT NULL
       );
       CREATE INDEX chunks_doc ON chunks (doc_id);
       CREATE VIRTUAL TABLE vecs USING vec0(embedding float[${this.dims}] distance_metric=cosine);
@@ -105,7 +130,18 @@ export class VectorStore {
     s("delVec", "DELETE FROM vecs WHERE rowid = ?");
     s("delChunks", "DELETE FROM chunks WHERE doc_id = ?");
     s("delDoc", "DELETE FROM docs WHERE doc_id = ?");
-    s("insChunk", 'INSERT INTO chunks (doc_id, chunk_no, kind, start, "end", text) VALUES (?, ?, ?, ?, ?, ?)');
+    s(
+      "insChunk",
+      'INSERT INTO chunks (doc_id, chunk_no, kind, start, "end", text, page, section, section_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    s("getEnrichment", "SELECT doc_id, status, openalex_id, checked_at FROM enrichment WHERE doc_id = ?");
+    s(
+      "setEnrichment",
+      `INSERT INTO enrichment (doc_id, status, openalex_id, checked_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(doc_id) DO UPDATE SET status = excluded.status, openalex_id = excluded.openalex_id, checked_at = excluded.checked_at`
+    );
+    s("staleEnrichments", "SELECT doc_id FROM enrichment WHERE checked_at < ? ORDER BY checked_at LIMIT ?");
+    s("delEnrichment", "DELETE FROM enrichment WHERE doc_id = ?");
     s("insVec", "INSERT INTO vecs (rowid, embedding) VALUES (?, ?)");
     s(
       "upsertDoc",
@@ -116,7 +152,7 @@ export class VectorStore {
     s("touchDoc", "UPDATE docs SET modified = ? WHERE doc_id = ?");
     s(
       "knn",
-      `SELECT c.id AS chunk_id, c.doc_id, c.chunk_no, c.kind, c.start, c."end" AS "end", c.text, v.distance
+      `SELECT c.id AS chunk_id, c.doc_id, c.chunk_no, c.kind, c.start, c."end" AS "end", c.text, c.page, c.section, c.section_kind, v.distance
        FROM vecs v JOIN chunks c ON c.id = v.rowid
        WHERE v.embedding MATCH ? AND k = ?
        ORDER BY v.distance`
@@ -187,7 +223,9 @@ export class VectorStore {
         if (c.embedding.length !== this.dims) {
           throw new Error(`embedding has ${c.embedding.length} dims, index expects ${this.dims}`);
         }
-        const res = this.stmts.insChunk.run(record.doc_id, c.chunk_no, c.kind, c.start, c.end, c.text);
+        const res = this.stmts.insChunk.run(
+          record.doc_id, c.chunk_no, c.kind, c.start, c.end, c.text, c.page, c.section, c.section_kind
+        );
         this.stmts.insVec.run(BigInt(res.lastInsertRowid), c.embedding);
       }
       this.stmts.upsertDoc.run(
@@ -209,7 +247,22 @@ export class VectorStore {
     this.transaction(() => {
       this.deleteChunks(docId);
       this.stmts.delDoc.run(docId);
+      this.stmts.delEnrichment.run(docId);
     });
+  }
+
+  getEnrichment(docId: number): EnrichmentRecord | undefined {
+    const row = this.stmts.getEnrichment.get(docId);
+    return row ? ({ ...row } as unknown as EnrichmentRecord) : undefined;
+  }
+
+  setEnrichment(rec: EnrichmentRecord): void {
+    this.stmts.setEnrichment.run(rec.doc_id, rec.status, rec.openalex_id, rec.checked_at);
+  }
+
+  /** Documents whose enrichment was last checked before `beforeIso`, oldest first. */
+  staleEnrichments(beforeIso: string, limit: number): number[] {
+    return (this.stmts.staleEnrichments.all(beforeIso, limit) as Array<{ doc_id: number }>).map((r) => Number(r.doc_id));
   }
 
   /** Nearest chunks across the whole index. */
@@ -227,7 +280,7 @@ export class VectorStore {
       const batch = docIds.slice(i, i + 500);
       const rows = this.db
         .prepare(
-          `SELECT c.id AS chunk_id, c.doc_id, c.chunk_no, c.kind, c.start, c."end" AS "end", c.text,
+          `SELECT c.id AS chunk_id, c.doc_id, c.chunk_no, c.kind, c.start, c."end" AS "end", c.text, c.page, c.section, c.section_kind,
                   vec_distance_cosine(v.embedding, ?) AS distance
            FROM chunks c JOIN vecs v ON v.rowid = c.id
            WHERE c.doc_id IN (${batch.map(() => "?").join(",")})`
@@ -252,6 +305,9 @@ function toHit(r: Record<string, any>): ChunkHit {
     start: r.start === null ? null : Number(r.start),
     end: r.end === null ? null : Number(r.end),
     text: r.text,
+    page: r.page === null || r.page === undefined ? null : Number(r.page),
+    section: r.section ?? null,
+    section_kind: r.section_kind ?? null,
     similarity: 1 - Number(r.distance),
   };
 }

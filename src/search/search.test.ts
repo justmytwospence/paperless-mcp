@@ -203,3 +203,35 @@ test("a document that cannot be fetched is retried, then skipped without stoppin
   assert.equal(syncer.getStatus().documents_indexed, 3);
   assert.equal(syncer.getStatus().last_error, null);
 });
+
+const filler = (tag: string, n: number) =>
+  Array.from({ length: n }, (_, i) => `Filler ${tag} sentence ${i} about nothing in particular.`).join(" ");
+
+test("passages carry their section and page when the text can be paged", async () => {
+  const { syncer, search, paperless } = setup();
+  paperless.add({
+    id: 4,
+    title: "A paged paper",
+    page_count: 3,
+    content: `Abstract\n${filler("a", 25)}\n\f2 Methods\nWe draw zebrafish samples with the zebra sampler. ${filler("b", 25)}\n\fReferences\nSmith J (2019) Other work.`,
+    tags: [1],
+  });
+  await syncer.reconcile();
+  const res = await search.search({ query: "zebra sampler zebrafish samples", hybrid: false, limit: 1 });
+  assert.equal(res.results[0].id, 4);
+  const p = res.results[0].passages[0];
+  assert.equal(p.section, "2 Methods");
+  assert.equal(p.section_kind, "methods");
+  assert.equal(p.page, 2);
+  assert.equal(p.page_url, "https://p.test/api/documents/4/preview/#page=2");
+});
+
+test("without matching form feeds, passages have a section but no page", async () => {
+  const { syncer, search, paperless } = setup();
+  paperless.add({ id: 4, title: "Unpaged", page_count: 8, content: `Abstract\nzebra sampler text\n${filler("a", 5)}` });
+  await syncer.reconcile();
+  const res = await search.search({ query: "zebra sampler", hybrid: false, limit: 1 });
+  assert.equal(res.results[0].passages[0].page, null);
+  assert.equal(res.results[0].passages[0].page_url, null);
+  assert.equal(res.results[0].passages[0].section, "Abstract");
+});

@@ -26,11 +26,11 @@ export interface SyncStatus {
 
 type IndexableDoc = Pick<
   Document,
-  "id" | "title" | "content" | "modified" | "notes" | "tags" | "correspondent" | "document_type" | "custom_fields" | "created_date"
+  "id" | "title" | "content" | "modified" | "notes" | "tags" | "correspondent" | "document_type" | "custom_fields" | "created_date" | "page_count"
 >;
 
 const DOC_FIELDS =
-  "id,title,content,modified,notes,tags,correspondent,document_type,custom_fields,created_date";
+  "id,title,content,modified,notes,tags,correspondent,document_type,custom_fields,created_date,page_count";
 
 async function withRetry<T>(fn: () => Promise<T>, delayMs: number, attempts = 3): Promise<T> {
   for (let i = 1; ; i++) {
@@ -326,6 +326,7 @@ export class Syncer {
       content: contentChanged ? content : null,
       chunkTokens: this.opts.chunkTokens,
       overlapTokens: this.opts.overlapTokens,
+      pageCount: doc.page_count ?? null,
       batchSize: this.opts.batchSize,
     });
     this.store.replaceDocument(record, stored, have ? kinds : undefined);
