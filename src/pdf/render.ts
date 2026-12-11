@@ -62,5 +62,17 @@ export async function findPage(pdf: OpenPdf, snippet: string): Promise<number | 
     const at = pages.findIndex((p) => p.includes(probe));
     if (at >= 0) return at + 1;
   }
-  return null;
+  // Paperless's text of a two-column page can weld the columns line by line, so the
+  // snippet is not contiguous in the PDF. Vote instead: every run of three words
+  // that is contiguous on some page counts for the pages that have it.
+  const words = snippet.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const votes = new Array<number>(pages.length).fill(0);
+  for (let i = 0; i + 3 <= words.length; i++) {
+    const shingle = words.slice(i, i + 3).join("");
+    if (shingle.length < 10) continue;
+    const on = pages.flatMap((p, n) => (p.includes(shingle) ? [n] : []));
+    if (on.length > 0 && on.length <= 2) for (const n of on) votes[n]++;
+  }
+  const best = Math.max(...votes);
+  return best >= 2 && votes.indexOf(best) === votes.lastIndexOf(best) ? votes.indexOf(best) + 1 : null;
 }
