@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.5.3
+
+- OpenAlex enrichment no longer stores the citation count. Every field write makes
+  Paperless re-index the document, and the count changes constantly, so each refresh
+  rewrote every paper; `get_citations` reads it live instead. Refreshes now write only when
+  OpenAlex's record changed. `cited_by_field` is accepted and ignored.
+- Papers without a DOI on file are matched by the DOIs printed in their front matter (and
+  arXiv ids), each confirmed by title, before falling back to a title search; the DOI found
+  is written to the DOI field. A printed DOI that belongs to another paper is skipped
+  without tagging.
+
 ## 3.5.2
 
 - OpenAlex title matching is lenient enough for real title drift: titles compare without
