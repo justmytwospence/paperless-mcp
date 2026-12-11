@@ -66,6 +66,32 @@ export function formatAuthors(names: string[], max = 128): string {
   return out ? out + tail : names[0].slice(0, max);
 }
 
+// A DOI: "10.", a registrant code, "/", then anything up to whitespace. Trailing
+// punctuation belongs to the sentence, not the DOI.
+const DOI_RE = /\b10\.\d{4,9}\/[^\s"<>]+/gi;
+const ARXIV_RE = /\barXiv:\s?(\d{4}\.\d{4,5})(?:v\d+)?/gi;
+// Where a paper's front matter ends and the cited works begin.
+const REFERENCES_RE = /^\s*(?:\d+\.?\s+)?(?:references|bibliography|literature cited|works cited)\s*$/im;
+
+/**
+ * DOIs that may be the paper's own, from the text before its reference list (and
+ * at most its first 15,000 characters): DOIs printed in the paper, then arXiv ids
+ * as their DataCite DOIs. Ordered by first appearance; the caller confirms each
+ * against OpenAlex by title, so a cited paper's DOI in the introduction is harmless.
+ */
+export function doiCandidates(content: string, max = 3): string[] {
+  const refs = REFERENCES_RE.exec(content);
+  const head = content.slice(0, Math.min(15_000, refs ? refs.index : Infinity));
+  const out: string[] = [];
+  const add = (doi: string) => {
+    const clean = doi.replace(/[.,;:)\]}'"]+$/, "").toLowerCase();
+    if (!out.includes(clean)) out.push(clean);
+  };
+  for (const m of head.matchAll(DOI_RE)) add(m[0]);
+  for (const m of head.matchAll(ARXIV_RE)) add(`10.48550/arxiv.${m[1]}`);
+  return out.slice(0, max);
+}
+
 export const bareDoi = (v: string) =>
   v.trim().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i, "").toLowerCase();
 

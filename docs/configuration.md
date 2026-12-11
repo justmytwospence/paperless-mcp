@@ -172,7 +172,8 @@ overrides one (see [OpenAlex enrichment](semantic-search.md#openalex-enrichment)
 | Key | Default | |
 |---|---|---|
 | `doi_field`, `authors_field`, `journal_field`, `year_field` | `DOI`, `Authors`, `Journal`, `Year` | Custom fields that must exist; the DOI is read from the first, the rest are written |
-| `openalex_field`, `cited_by_field`, `retracted_field`, `abstract_field` | `OpenAlex`, `Cited by`, `Retracted`, `Abstract` | Custom fields written (url, integer, boolean, long text); created when missing |
+| `openalex_field`, `retracted_field`, `abstract_field` | `OpenAlex`, `Retracted`, `Abstract` | Custom fields written (url, boolean, long text); created when missing |
+| `cited_by_field` | | Ignored since 3.5.3 (citation counts are read live); accepted so older configs still load |
 | `review_tag` | `metadata-check` | Tag for papers whose DOI resolves to a different title; created when missing |
 | `refresh_days` | `30` | How often a paper is checked again |
 

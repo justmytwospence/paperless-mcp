@@ -14,7 +14,6 @@ export interface OpenAlexConfig {
   journalField: string;
   yearField: string;
   openalexField: string;
-  citedByField: string;
   retractedField: string;
   abstractField: string;
   reviewTag: string;
@@ -52,6 +51,7 @@ const openalexSchema = z
     journal_field: z.string().optional(),
     year_field: z.string().optional(),
     openalex_field: z.string().optional(),
+    /** Accepted for 3.5.0-3.5.2 configs and ignored: citation counts are no longer stored. */
     cited_by_field: z.string().optional(),
     retracted_field: z.string().optional(),
     abstract_field: z.string().optional(),
@@ -103,7 +103,6 @@ export function parseLibraries(json: unknown, dataDir: string): Library[] {
         journalField: l.openalex.journal_field ?? "Journal",
         yearField: l.openalex.year_field ?? "Year",
         openalexField: l.openalex.openalex_field ?? "OpenAlex",
-        citedByField: l.openalex.cited_by_field ?? "Cited by",
         retractedField: l.openalex.retracted_field ?? "Retracted",
         abstractField: l.openalex.abstract_field ?? "Abstract",
         reviewTag: l.openalex.review_tag ?? "metadata-check",

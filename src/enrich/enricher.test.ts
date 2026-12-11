@@ -6,11 +6,11 @@ import { FakePaperless } from "../test/fakePaperless.js";
 import { VectorStore } from "../search/store.js";
 import { Syncer } from "../search/sync.js";
 import { Enricher } from "./enricher.js";
-import { abstractText, bareDoi, formatAuthors, OpenAlexClient, titlesMatch } from "./openalex.js";
+import { abstractText, bareDoi, doiCandidates, formatAuthors, OpenAlexClient, titlesMatch } from "./openalex.js";
 
 const cfg: OpenAlexConfig = {
   doiField: "DOI", authorsField: "Authors", journalField: "Journal", yearField: "Year",
-  openalexField: "OpenAlex", citedByField: "Cited by", retractedField: "Retracted",
+  openalexField: "OpenAlex", retractedField: "Retracted",
   abstractField: "Abstract", reviewTag: "metadata-check", refreshDays: 30,
 };
 
@@ -28,7 +28,7 @@ const work = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function setup(opts: { doi?: string | null; apiKey?: string; route?: (url: string) => Response | undefined } = {}) {
+function setup(opts: { doi?: string | null; apiKey?: string; content?: string; route?: (url: string) => Response | undefined } = {}) {
   const paperless = new FakePaperless();
   paperless.customFields = [
     { id: 1, name: "Authors", data_type: "string", document_count: 0 },
@@ -37,7 +37,7 @@ function setup(opts: { doi?: string | null; apiKey?: string; route?: (url: strin
     { id: 4, name: "Year", data_type: "string", document_count: 0 },
   ];
   const doi = opts.doi === undefined ? "https://doi.org/10.1/abc" : opts.doi;
-  paperless.add({ id: 1, title: TITLE, content: "Nested R-hat for many short chains.", custom_fields: doi ? [{ field: 2, value: doi }] : [] });
+  paperless.add({ id: 1, title: TITLE, content: opts.content ?? "Nested R-hat for many short chains.", custom_fields: doi ? [{ field: 2, value: doi }] : [] });
   const urls: string[] = [];
   const fetchImpl = (async (url: string) => {
     urls.push(String(url));
@@ -52,11 +52,11 @@ function setup(opts: { doi?: string | null; apiKey?: string; route?: (url: strin
   return { paperless, store, urls, enricher, advance: (days: number) => (now += days * 86_400_000) };
 }
 
-test("a confirmed DOI writes OpenAlex's fields in one edit", async () => {
+test("a confirmed DOI writes OpenAlex's stable fields in one edit, and no citation count", async () => {
   const { paperless, enricher, store } = setup();
   await enricher.ensureSetup();
   assert.deepEqual(paperless.customFields.map((f) => [f.name, f.data_type]).slice(4), [
-    ["OpenAlex", "url"], ["Cited by", "integer"], ["Retracted", "boolean"], ["Abstract", "longtext"],
+    ["OpenAlex", "url"], ["Retracted", "boolean"], ["Abstract", "longtext"],
   ]);
   assert.ok(paperless.tags.some((t) => t.name === "metadata-check"));
   const out = await enricher.maybeEnrich(paperless.docs.get(1)!);
@@ -65,11 +65,11 @@ test("a confirmed DOI writes OpenAlex's fields in one edit", async () => {
   const written = paperless.bulkEdits[0].parameters.add_custom_fields;
   const id = (name: string) => String(paperless.customFields.find((f) => f.name === name)!.id);
   assert.deepEqual(written, {
-    [id("OpenAlex")]: "https://openalex.org/W9", [id("Cited by")]: 12, [id("Retracted")]: false,
+    [id("OpenAlex")]: "https://openalex.org/W9", [id("Retracted")]: false,
     [id("Abstract")]: "We study chains", [id("Authors")]: "Charles Margossian, Matthew Hoffman",
     [id("Journal")]: "Bayesian Analysis", [id("Year")]: "2024",
   });
-  assert.equal(out.custom_fields.find((c) => c.field === Number(id("Cited by")))!.value, 12);
+  assert.equal(out.custom_fields.find((c) => c.field === Number(id("Retracted")))!.value, false);
   assert.equal(store.getEnrichment(1)!.status, "enriched");
   assert.equal(store.getEnrichment(1)!.openalex_id, "https://openalex.org/W9");
 });
@@ -148,12 +148,12 @@ test("indexing enriches once and indexes what was written", async () => {
   assert.equal(urls.length, 1);
   const meta = embedder.calls.flat().find((t) => t.includes("Title:"))!;
   assert.match(meta, /Abstract: We study chains/);
-  assert.match(meta, /Cited by: 12/);
+  assert.doesNotMatch(meta, /Cited by/);
 });
 
 test("setup refuses fields of the wrong type or missing ones", async () => {
   const a = setup();
-  a.paperless.customFields.push({ id: 9, name: "Cited by", data_type: "string", document_count: 0 });
+  a.paperless.customFields.push({ id: 9, name: "Retracted", data_type: "string", document_count: 0 });
   await a.enricher.ensureSetup();
   const out = await a.enricher.maybeEnrich(a.paperless.docs.get(1)!);
   assert.equal(out, a.paperless.docs.get(1)!);
@@ -191,4 +191,40 @@ test("helpers: authors fit 128 characters, titles and abstracts normalise", () =
   assert.ok(!titlesMatch("Deep learning", "Deep learning for climate"), "two-word titles need a near-exact match");
   assert.equal(abstractText({ b: [1], a: [0], c: [2] }), "a b c");
   assert.equal(abstractText(null), null);
+});
+
+test("a DOI printed in the paper is used when its title matches, and filled in", async () => {
+  const { paperless, enricher, store, urls } = setup({
+    doi: null,
+    content: "Bayesian Analysis (2024) DOI: 10.1234/ABC.\nWe cite 10.9999/other here.\nReferences\n10.5555/cited",
+  });
+  await enricher.ensureSetup();
+  await enricher.maybeEnrich(paperless.docs.get(1)!);
+  assert.match(urls[0], /\/works\/doi:10\.1234\/abc\?/);
+  assert.equal(urls.length, 1, "the first candidate matched; no further lookups");
+  assert.equal(paperless.bulkEdits[0].parameters.add_custom_fields["2"], "https://doi.org/10.1/abc");
+  assert.equal(store.getEnrichment(1)!.status, "enriched");
+});
+
+test("a printed DOI of another paper is skipped without tagging anything", async () => {
+  const { paperless, enricher, store, urls } = setup({
+    doi: null,
+    content: "As shown by 10.9999/other, chains converge.",
+    route: () => new Response(JSON.stringify(work({ title: "A completely different paper about fish" })), { status: 200 }),
+  });
+  await enricher.ensureSetup();
+  await enricher.maybeEnrich(paperless.docs.get(1)!);
+  assert.equal(urls.length, 1);
+  assert.equal(paperless.bulkEdits.length, 0, "no tag: the candidate was our guess, not the document's data");
+  assert.equal(store.getEnrichment(1)!.status, "no_doi");
+});
+
+test("doiCandidates reads the front matter, not the reference list", () => {
+  assert.deepEqual(
+    doiCandidates("Title\nhttps://doi.org/10.1093/ABC.003.0025.\narXiv:2206.13353v2 [cs.CY]\n(see 10.1234/x),\n1 Introduction\nReferences\n10.2222/cited"),
+    ["10.1093/abc.003.0025", "10.1234/x", "10.48550/arxiv.2206.13353"]
+  );
+  assert.deepEqual(doiCandidates("Body.\nBibliography\n10.2222/cited"), []);
+  assert.deepEqual(doiCandidates("x ".repeat(8000) + "10.3333/late"), [], "beyond the first 15,000 characters");
+  assert.equal(doiCandidates("10.1234/a 10.1234/b 10.1234/c 10.1234/d").length, 3);
 });

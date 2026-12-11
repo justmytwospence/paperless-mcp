@@ -1,6 +1,8 @@
 // Checks a paper against OpenAlex while it is being indexed, and writes what OpenAlex
-// knows into Paperless custom fields: the work's id, citation count, retraction flag,
-// abstract and (once the title confirms it is the same work) authors, journal and year.
+// knows into Paperless custom fields: the work's id, retraction flag, abstract and
+// (once the title confirms it is the same work) authors, journal and year. Only
+// facts that rarely change are stored, so a refresh almost never writes: every write
+// makes Paperless re-index the document. Citation counts are fetched live instead.
 // A title that does not match writes nothing and tags the document for a human.
 
 import type { PaperlessAPI } from "../api/PaperlessAPI.js";
@@ -11,6 +13,7 @@ import type { IndexableDoc } from "../search/sync.js";
 import {
   abstractText,
   bareDoi,
+  doiCandidates,
   formatAuthors,
   type OpenAlexClient,
   type OpenAlexWork,
@@ -32,7 +35,6 @@ interface Fields {
   journal: CustomField;
   year: CustomField;
   openalex: CustomField;
-  citedBy: CustomField;
   retracted: CustomField;
   abstract: CustomField;
   reviewTag: number;
@@ -80,7 +82,6 @@ export class Enricher {
         journal: await need(c.journalField, "string", false),
         year: await need(c.yearField, "string", false),
         openalex: await need(c.openalexField, "url", true),
-        citedBy: await need(c.citedByField, "integer", true),
         retracted: await need(c.retractedField, "boolean", true),
         abstract: await need(c.abstractField, "longtext", true),
       };
@@ -140,21 +141,32 @@ export class Enricher {
         if (!work.title || !titlesMatch(doc.title, work.title)) {
           return await this.flag(doc, f, work);
         }
-      } else if (this.opts.canSearch) {
-        const year = Number(/\d{4}/.exec(String(value(f.year) ?? ""))?.[0]) || null;
-        work = await this.client.searchTitle(doc.title, year);
+      } else {
+        // No DOI on file: try the ones printed in the paper itself, accepting only
+        // one whose title is this paper's; then, with a key, a title search.
+        for (const candidate of doiCandidates(doc.content ?? "")) {
+          const found = await this.client.getWork(`doi:${candidate}`);
+          if (found?.title && titlesMatch(doc.title, found.title)) {
+            work = { ...found, doi: found.doi ?? `https://doi.org/${candidate}` };
+            break;
+          }
+        }
+        if (!work && this.opts.canSearch) {
+          const year = Number(/\d{4}/.exec(String(value(f.year) ?? ""))?.[0]) || null;
+          work = await this.client.searchTitle(doc.title, year);
+          if (!work) {
+            this.record(doc, "not_found", null);
+            return doc;
+          }
+        }
         if (!work) {
-          this.record(doc, "not_found", null);
+          this.record(doc, "no_doi", null);
           return doc;
         }
-      } else {
-        this.record(doc, "no_doi", null);
-        return doc;
       }
 
       const wanted = new Map<CustomField, string | number | boolean>();
       wanted.set(f.openalex, work.id);
-      wanted.set(f.citedBy, work.cited_by_count ?? 0);
       wanted.set(f.retracted, Boolean(work.is_retracted));
       const abstract = abstractText(work.abstract_inverted_index);
       if (abstract) wanted.set(f.abstract, abstract);

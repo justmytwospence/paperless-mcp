@@ -108,18 +108,24 @@ The index holds document text, so treat its directory like the documents themsel
 With an `openalex` block in a library, the indexer checks each paper against
 [OpenAlex](https://openalex.org) as it indexes it (and again every `refresh_days`):
 
-- The paper's DOI is looked up (free). Without one, and only with `OPENALEX_API_KEY`, an
-  exact title search is made (it costs ten lookups).
+- The paper's DOI field is looked up (free). Without one, DOIs printed in the paper's front
+  matter (before its reference list) and arXiv ids are tried, and the first whose OpenAlex
+  title is the paper's is used. Failing that, and only with `OPENALEX_API_KEY`, an exact title
+  search is made (it costs ten lookups).
 - If OpenAlex's title is the paper's title, the paper's custom fields are written: `OpenAlex`
-  (its id), `Cited by`, `Retracted` and `Abstract`, and also `Authors`, `Journal` and `Year`
+  (its id), `Retracted` and `Abstract`, and also `Authors`, `Journal` and `Year`
   from OpenAlex, replacing what was there (the authors field holds at most 128 characters,
-  so a long list ends in "et al."). A missing DOI is filled in from a title match.
-- If the titles differ, nothing is written and the paper gets the `metadata-check` tag, for
-  a person to look at. A failed or unknown lookup is retried after a day and writes nothing.
+  so a long list ends in "et al."). A missing DOI is filled in.
+- If the DOI on file resolves to a different title, nothing is written and the paper gets the
+  `metadata-check` tag, for a person to look at. A DOI found in the text that resolves to
+  another paper (one it cites, say) is simply skipped. A failed or unknown lookup is retried after a day and writes nothing.
 
-The abstract and counts are part of the paper's metadata chunk, so they are searchable, and
-results show `retracted` for matched papers. Writes happen with the same Paperless token as
-the rest of the server, only to these fields and the tag, and only for changed values.
+Only facts that rarely change are stored. Every write makes Paperless re-index the
+document, so a citation count, which changes all the time, is not kept in a field:
+`get_citations` reads it live. A refresh therefore writes only when OpenAlex's record really
+changed (a retraction, a corrected journal). The abstract is part of the paper's metadata
+chunk, so it is searchable, and results show `retracted` for matched papers. Writes use the
+same Paperless token as the rest of the server, only these fields and the tag.
 `get_citations` and `citation_gaps` read OpenAlex's reference lists (kept in memory for six
 hours) against the papers in the library that have an `OpenAlex` field.
 
