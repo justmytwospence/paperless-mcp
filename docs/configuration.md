@@ -49,6 +49,10 @@ and `/health`:
 | `PAPERLESS_MCP_EMBED_THREADS` | `1` | CPU threads for embedding. Most of the first build's time; 4 is about 2.3x faster than 1. Chunking and embedding run in a worker thread, so leave a core for the thread answering requests (with a CPU limit of 4, use 3) |
 | `PAPERLESS_MCP_CHUNK_TOKENS` | `480` | Chunk size in model tokens (bge's window is 512) |
 | `PAPERLESS_MCP_CHUNK_OVERLAP_TOKENS` | `64` | Overlap between consecutive chunks |
+| `PAPERLESS_MCP_RERANK_MODEL` | `Xenova/ms-marco-MiniLM-L-6-v2` | Cross-encoder that re-scores a search's best passages (int8, CPU, shipped in the image). Empty disables reranking |
+| `PAPERLESS_MCP_RERANK_CANDIDATES` | `60` | Most passages re-scored per search; each costs about 30 ms at 3 threads |
+| `PAPERLESS_MCP_PAGE_MAX_PX` | `1600` | Longest side of a `get_document_page` image |
+| `OPENALEX_API_KEY` | unset | Free key from openalex.org: raises the daily budget tenfold and lets enrichment search by title when a paper has no DOI. See [OpenAlex enrichment](semantic-search.md#openalex-enrichment) |
 | `PAPERLESS_MCP_SYNC_INTERVAL_MINUTES` | `10` | How often changed documents are re-read |
 | `PAPERLESS_MCP_RECONCILE_INTERVAL_MINUTES` | `60` | How often every document is re-checked (deletions, new notes) |
 
@@ -142,6 +146,35 @@ starting with `{`):
 | `upload_document_type` | | Type for uploads that do not name one |
 | `upload_root` | | Enables `post_document_from_file` for this library |
 | `semantic_search` | `true` | Index in `<data dir>/<name>/index.db` (needs `PAPERLESS_MCP_DATA_DIR`) |
+| `toolsets` | all | Which groups of tools this library offers (below) |
+| `openalex` | | Enrich papers from OpenAlex while indexing and offer the citation tools (below) |
+
+### Toolsets
+
+A library offers only the tools of its `toolsets`, and its instructions and prompts follow.
+This is enforced by the server, for every client of the endpoint, so a library can be
+read-and-file-only however its clients are configured.
+
+| Toolset | Tools |
+|---|---|
+| `search` | `semantic_search`, `query_documents`, `list_documents` |
+| `read` | `get_document`, `get_document_content`, `get_document_page`, `download_document`, `get_document_thumbnail`, `list_tags`, `list_correspondents`, `list_document_types`, `list_custom_fields` |
+| `citations` | `get_citations`, `citation_gaps` (needs `openalex`) |
+| `file` | `post_document_from_url`, `post_document_from_file`, `get_task_status` |
+| `notes` | `list_document_notes`, `create_document_note` |
+| `organize` | `update_document`, `bulk_edit_documents`, `create_tag`, `update_tag`, `create_correspondent`, `create_document_type`, `delete_document_note`, and the `filing_review` prompt |
+
+### OpenAlex
+
+`"openalex": {}` turns enrichment and the citation tools on with these defaults; each key
+overrides one (see [OpenAlex enrichment](semantic-search.md#openalex-enrichment)):
+
+| Key | Default | |
+|---|---|---|
+| `doi_field`, `authors_field`, `journal_field`, `year_field` | `DOI`, `Authors`, `Journal`, `Year` | Custom fields that must exist; the DOI is read from the first, the rest are written |
+| `openalex_field`, `cited_by_field`, `retracted_field`, `abstract_field` | `OpenAlex`, `Cited by`, `Retracted`, `Abstract` | Custom fields written (url, integer, boolean, long text); created when missing |
+| `review_tag` | `metadata-check` | Tag for papers whose DOI resolves to a different title; created when missing |
+| `refresh_days` | `30` | How often a paper is checked again |
 
 Unknown fields are refused, so a typo fails loudly at startup. A type name that does not
 exist in Paperless is reported in the log, and that library answers every call with an

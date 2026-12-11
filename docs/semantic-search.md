@@ -13,6 +13,13 @@ For every document the server can see (in its library):
   sentence and paragraph boundaries, with 64 tokens of overlap. There is no cap per
   document: a 900-page book is covered to its last page. Each chunk is embedded with the
   document title in front of it, so passages keep their context.
+- **Sections and pages**: headings found in the OCR text (numbered headings and the usual
+  Abstract, Methods, References...) split the text, so a chunk never crosses one. Each
+  chunk is embedded with its section after the title, and results report `section` and
+  `section_kind`. When the text's page breaks add up to Paperless's page count, chunks also
+  carry `page` and a `page_url` that opens the PDF at that page; otherwise `page` is null
+  (many papers have no usable breaks) and `get_document_page` finds a page from an offset by
+  reading the PDF itself.
 - **A metadata chunk**: title, correspondent, type, tags, date and custom fields, followed
   by the document's notes. Notes you or your agents leave become searchable.
 
@@ -30,7 +37,13 @@ SQLite with [sqlite-vec](https://github.com/asg017/sqlite-vec), one file per lib
    matches either still appears. `hybrid: false` ranks by meaning alone.
 4. Filters (`tag_ids`, `correspondent_id`, `document_type_id`, `created_after`,
    `created_before`) are evaluated by Paperless first, then ranking happens within that set.
-5. Each document comes back with its best passages (`passages_per_document`, default 2,
+5. The best candidates' top passages are re-scored by a local cross-encoder, which reads
+   the query and passage together and orders them far better than comparing embeddings.
+   Documents are then ordered by their best passage (`rerank_score`, 0 to 1), and the
+   answer reports `reranked: true`. `rerank: false` skips this step; if the model cannot
+   run, a `warnings` entry says the fusion order was used. Passages from reference lists
+   are left out of ranking and passages unless `include_references` is true.
+6. Each document comes back with its best passages (`passages_per_document`, default 2,
    truncated to `passage_chars`, default 600). A content passage carries its `offset` and
    `length` in the document text, so the agent can read around it with
    `get_document_content(id, offset, max_chars)`.
@@ -90,9 +103,31 @@ Nothing leaves the machine: the model ships inside the image (pinned to a Huggin
 revision and checksummed at build time), and embedding happens in the server process.
 The index holds document text, so treat its directory like the documents themselves.
 
+## OpenAlex enrichment
+
+With an `openalex` block in a library, the indexer checks each paper against
+[OpenAlex](https://openalex.org) as it indexes it (and again every `refresh_days`):
+
+- The paper's DOI is looked up (free). Without one, and only with `OPENALEX_API_KEY`, an
+  exact title search is made (it costs ten lookups).
+- If OpenAlex's title is the paper's title, the paper's custom fields are written: `OpenAlex`
+  (its id), `Cited by`, `Retracted` and `Abstract`, and also `Authors`, `Journal` and `Year`
+  from OpenAlex, replacing what was there (the authors field holds at most 128 characters,
+  so a long list ends in "et al."). A missing DOI is filled in from a title match.
+- If the titles differ, nothing is written and the paper gets the `metadata-check` tag, for
+  a person to look at. A failed or unknown lookup is retried after a day and writes nothing.
+
+The abstract and counts are part of the paper's metadata chunk, so they are searchable, and
+results show `retracted` for matched papers. Writes happen with the same Paperless token as
+the rest of the server, only to these fields and the tag, and only for changed values.
+`get_citations` and `citation_gaps` read OpenAlex's reference lists (kept in memory for six
+hours) against the papers in the library that have an `OpenAlex` field.
+
 ## Rebuilding and changing the model
 
-The index is a cache of Paperless. Delete `index.db` (or a library's folder under the
+The index is a cache of Paperless. An upgrade that changes what is indexed (3.5.0 added
+sections, pages and enrichment records) starts it over by itself, and the library is
+re-embedded once. Delete `index.db` (or a library's folder under the
 data directory) and the next start rebuilds it. Setting `PAPERLESS_MCP_EMBEDDING_MODEL`
 to another transformers.js feature-extraction model also rebuilds it automatically.
 Outside the image, the model is downloaded on first use; a first start can fail while the

@@ -93,6 +93,11 @@ semantic_search("...") ──> embed query ──> nearest chunks ──┐
                        └─> Paperless keyword search ────────┴─> fuse ranks ──> documents + passages
 ```
 
+- Passages carry their section and page, are re-scored by a local cross-encoder, and
+  `get_document_page` shows a page as an image when the text garbles a table or equation.
+- Papers can be checked against OpenAlex while they are indexed (citation counts, abstract,
+  retraction flag, metadata), with tools for what a paper cites and what the library lacks.
+- A library offers only the groups of tools you choose (`toolsets`).
 - The index covers each document's full text plus a metadata chunk (title, correspondent,
   type, tags, custom fields, and your notes), so a note you left is searchable too.
 - A background sync re-reads only what changed, every 10 minutes, and re-embeds only text

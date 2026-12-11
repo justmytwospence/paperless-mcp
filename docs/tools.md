@@ -27,6 +27,8 @@ search is enabled ([how it works](semantic-search.md)).
 | `query` | required | What you are looking for, in natural language |
 | `limit` | 10 (max 50) | Documents to return |
 | `hybrid` | `true` | Fuse with Paperless keyword search; `false` for meaning only |
+| `rerank` | `true` | Re-score the best passages with a local cross-encoder; `false` for fusion order only |
+| `include_references` | `false` | Also match passages from reference lists |
 | `passages_per_document` | 2 (0-5) | Passages per document |
 | `passage_chars` | 600 (100-4000) | Truncate passages to this length |
 | `tag_ids` | | Only documents with all of these tags |
@@ -36,7 +38,9 @@ search is enabled ([how it works](semantic-search.md)).
 Each result: `id`, `title`, `web_url`, `created_date`, `correspondent`, `document_type`,
 `tags`, `score` (fused), `similarity` (cosine, or null if it matched by keyword only),
 `keyword_rank`, `matched_by` (`semantic`, `keyword`), and `passages` (`text`, `kind`:
-`content` or `meta`, `offset` and `length` in the document text, `similarity`). The
+`content` or `meta`, `offset` and `length` in the document text, `page` and `page_url` when
+known, `section` and `section_kind`, `similarity`, `rerank_score`). Results also have
+`rerank_score` and, in enriched libraries, `retracted`; the answer has `reranked`. The
 response ends with `index` coverage and `warnings` (empty normally; a failed keyword
 leg is explicitly reported when only the semantic leg remains). Coverage is not proof
 that every current/permitted document was searched.
@@ -69,6 +73,7 @@ The same filters without the full-text query, for browsing and paging.
 | `get_document` | Full metadata: correspondent, type, tags and custom fields with names, notes, dates |
 | `get_document_content` | OCR text. `offset` and `max_chars` read a slice; the response gives `total_chars`. Long books are read in slices, starting from a passage's offset |
 | `download_document` | A `paperless://documents/<id>/download` resource URI (`original: true` for the file as uploaded rather than the archived PDF); read the resource for the bytes |
+| `get_document_page` | One page as a JPEG image, for tables, figures and equations the text garbles. Give `page`, or a passage's `offset` to find its page; `max_px` (600-2000) sets the size. Needs a PDF of at most the upload cap |
 | `get_document_thumbnail` | A `paperless://documents/<id>/thumb` resource URI (WebP) |
 
 ## Filing
@@ -103,6 +108,15 @@ also tagged `agent-<name>`. Present when an upload root is configured
 
 The outcome of an upload, by the task id it returned. A library reports only its own
 uploads; another library's task answers like an unknown id.
+
+## Citations
+
+In libraries with an `openalex` block (see [OpenAlex enrichment](semantic-search.md#openalex-enrichment)).
+
+| Tool | |
+|---|---|
+| `get_citations` | For a paper with an OpenAlex id: `references_in_library` (with links), `references_missing` (most cited first, with DOI and an open-access PDF link when there is one; `limit` 1-200), `cited_by_in_library` and `cited_by_count` |
+| `citation_gaps` | Works that at least `min_citing` (default 2) of the library's papers cite but the library lacks, most cited by the library first, with `coverage` (how many documents have an OpenAlex id) |
 
 ## Editing
 
