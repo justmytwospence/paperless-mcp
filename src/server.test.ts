@@ -19,6 +19,7 @@ const CORE = [
   "download_document",
   "get_document",
   "get_document_content",
+  "get_document_page",
   "get_document_thumbnail",
   "get_task_status",
   "list_correspondents",
@@ -93,7 +94,7 @@ test("wire discovery has complete annotations, local resources, templates, promp
       assert.match(client.getInstructions()!, /No write replay; the HTTP layer does not retry timeouts/);
       const { tools } = await client.listTools();
       assert.deepEqual(tools.map((t) => t.name).sort(), [...CORE, "post_document_from_file", "semantic_search"].sort());
-      const reads = new Set(["download_document", "get_document", "get_document_content", "get_document_thumbnail", "get_task_status", "list_correspondents", "list_custom_fields", "list_document_notes", "list_document_types", "list_documents", "list_tags", "query_documents", "semantic_search"]);
+      const reads = new Set(["download_document", "get_document", "get_document_content", "get_document_page", "get_document_thumbnail", "get_task_status", "list_correspondents", "list_custom_fields", "list_document_notes", "list_document_types", "list_documents", "list_tags", "query_documents", "semantic_search"]);
       const local = new Set(["download_document", "get_document_thumbnail"]);
       const destructive = new Set(["update_document", "update_tag", "delete_document_note", "bulk_edit_documents"]);
       for (const tool of tools) {

@@ -48,7 +48,9 @@
     "@huggingface/transformers": "^4.3.1",
     "@modelcontextprotocol/hono": "^2.0.2",
     "@modelcontextprotocol/server": "^2.3.0",
+    "@napi-rs/canvas": "^1.2.1",
     "hono": "^4.13.13",
+    "pdfjs-dist": "^6.5.438",
     "sqlite-vec": "^0.1.9",
     "zod": "^4.6.5"
   },

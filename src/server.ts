@@ -9,6 +9,7 @@ import type { SyncStatus } from "./search/sync.js";
 import type { SemanticSearch } from "./search/search.js";
 import { registerDocumentTools } from "./tools/documents.js";
 import { registerFileUploadTools } from "./tools/fileUpload.js";
+import { registerPageTools } from "./tools/pages.js";
 import { registerNoteTools } from "./tools/notes.js";
 import { registerSemanticSearchTools } from "./tools/semanticSearch.js";
 import { registerTaxonomyTools } from "./tools/taxonomy.js";
@@ -52,6 +53,7 @@ export function createServerFactory(ctx: ServerContext): () => McpServer {
     restrictToolsets(server, ctx.toolsets ?? new Set(TOOLSETS));
     if (ctx.search) registerSemanticSearchTools(server, ctx.search);
     registerDocumentTools(server, ctx.api);
+    registerPageTools(server, ctx.api);
     registerDocumentResources(server, ctx.api);
     registerLibraryResources(server, ctx, instructions, () => indexState);
     registerWorkflowPrompts(server, ctx);
@@ -73,7 +75,7 @@ function buildInstructions(ctx: ServerContext): string {
       ? "A Paperless-ngx library limited to some document types: only those documents exist here, and uploads are filed into it."
       : "Paperless-ngx document library.";
   const finding = semantic
-    ? "To find documents about a topic, start with semantic_search (meaning, not exact words; returns matching passages). Use query_documents for exact phrases, titles and structured filters, and get_document_content to read a document (in slices for long ones)."
+    ? "To find documents about a topic, start with semantic_search (meaning, not exact words; returns matching passages). Use query_documents for exact phrases, titles and structured filters, and get_document_content to read a document (in slices for long ones). get_document_page shows a page as an image, for tables, figures and equations the text garbles; passages carry page and section."
     : "To find documents, use query_documents (full-text and structured filters), then get_document_content to read one.";
   const has = (t: Toolset) => (ctx.toolsets ?? new Set(TOOLSETS)).has(t);
   return [

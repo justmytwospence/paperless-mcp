@@ -413,10 +413,11 @@ export class PaperlessAPI {
     this.cache.clear();
   }
 
-  private async binary(path: string): Promise<BinaryResponse> {
+  private async binary(path: string, maxBytes = MAX_BINARY_BYTES): Promise<BinaryResponse> {
     return this.exchange(path, { headers: { Authorization: `Token ${this.token}` } }, async (res) => {
-      const tooLarge = () => new Error("Document resource exceeds 16 MiB; use the document's web_url to download it in Paperless.");
-      if (Number(res.headers.get("content-length")) > MAX_BINARY_BYTES) {
+      const cap = `${Math.round(maxBytes / (1024 * 1024))} MiB`;
+      const tooLarge = () => new Error(`Document resource exceeds ${cap}; use the document's web_url to download it in Paperless.`);
+      if (Number(res.headers.get("content-length")) > maxBytes) {
         await res.body?.cancel();
         throw tooLarge();
       }
@@ -429,7 +430,7 @@ export class PaperlessAPI {
             const { value, done } = await reader.read();
             if (done) break;
             size += value.byteLength;
-            if (size > MAX_BINARY_BYTES) {
+            if (size > maxBytes) {
               await reader.cancel();
               throw tooLarge();
             }
@@ -561,6 +562,12 @@ export class PaperlessAPI {
   async downloadDocument(id: number, asOriginal = false): Promise<BinaryResponse> {
     await this.assertInScope([id]);
     return this.binary(`/documents/${id}/download/${asOriginal ? "?original=true" : ""}`);
+  }
+
+  /** The archived PDF, for rendering pages; `maxBytes` caps the download. */
+  async downloadPdf(id: number, maxBytes: number): Promise<BinaryResponse> {
+    await this.assertInScope([id]);
+    return this.binary(`/documents/${id}/download/`, maxBytes);
   }
 
   async getThumbnail(id: number): Promise<BinaryResponse> {
