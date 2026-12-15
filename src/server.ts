@@ -35,6 +35,10 @@ export interface ServerContext {
   scoped?: boolean;
   /** The tool groups offered (default: all). */
   toolsets?: Set<Toolset>;
+  /** False: no create_tag tool, and the server never creates a tag itself (default true). */
+  createTags?: boolean;
+  /** False: staged uploads are not tagged with the agent folder's name (default true). */
+  uploaderTag?: boolean;
   /** Present when the library is enriched from OpenAlex: enables the citation tools. */
   citations?: CitationService;
 }
@@ -63,9 +67,12 @@ export function createServerFactory(ctx: ServerContext): () => McpServer {
     registerLibraryResources(server, ctx, instructions, () => indexState);
     registerWorkflowPrompts(server, ctx);
     registerNoteTools(server, ctx.api);
-    registerTaxonomyTools(server, ctx.api, { scoped: Boolean(ctx.scoped) });
+    registerTaxonomyTools(server, ctx.api, { scoped: Boolean(ctx.scoped), createTags: ctx.createTags !== false });
     registerUrlUploadTools(server, ctx.api);
-    registerFileUploadTools(server, ctx.api, ctx.uploadRoot);
+    registerFileUploadTools(server, ctx.api, ctx.uploadRoot, {
+      createTags: ctx.createTags !== false,
+      uploaderTag: ctx.uploaderTag !== false,
+    });
     return server;
   };
 }

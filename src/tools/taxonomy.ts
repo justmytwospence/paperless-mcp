@@ -72,7 +72,7 @@ async function listTaxonomy<T extends { id: number; document_count?: number }>(
 export function registerTaxonomyTools(
   server: McpServer,
   api: PaperlessAPI,
-  opts: { scoped?: boolean } = {}
+  opts: { scoped?: boolean; createTags?: boolean } = {}
 ) {
   registerTool(
     server,
@@ -86,19 +86,22 @@ export function registerTaxonomyTools(
     }
   );
 
-  registerTool(
-    server,
-    "create_tag",
-    "Create a tag, optionally with a color and an automatic matching rule.",
-    {
-      name: z.string(),
-      color,
-      match: z.string().optional(),
-      matching_algorithm: matchingAlgorithmSchema.optional(),
-    },
-    WRITE,
-    async (args) => jsonResult(enhanceMatchingAlgorithm(await api.createTag(args)))
-  );
+  // A library with create_tags: false keeps its tag list as the owner made it.
+  if (opts.createTags !== false) {
+    registerTool(
+      server,
+      "create_tag",
+      "Create a tag, optionally with a color and an automatic matching rule.",
+      {
+        name: z.string(),
+        color,
+        match: z.string().optional(),
+        matching_algorithm: matchingAlgorithmSchema.optional(),
+      },
+      WRITE,
+      async (args) => jsonResult(enhanceMatchingAlgorithm(await api.createTag(args)))
+    );
+  }
 
   registerTool(
     server,

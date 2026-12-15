@@ -25,6 +25,8 @@ const DAY = 86_400_000;
 export interface EnricherOptions {
   /** Title searches cost ten lookups each, so they need an API key. */
   canSearch: boolean;
+  /** False: the review tag is used only if it already exists (default true). */
+  createTags?: boolean;
   log?: (message: string) => void;
   now?: () => number;
 }
@@ -37,7 +39,8 @@ interface Fields {
   openalex: CustomField;
   retracted: CustomField;
   abstract: CustomField;
-  reviewTag: number;
+  /** Null when the review tag does not exist and may not be created. */
+  reviewTag: number | null;
 }
 
 export class Enricher {
@@ -86,8 +89,9 @@ export class Enricher {
         abstract: await need(c.abstractField, "longtext", true),
       };
       const tags = (await this.api.getTags()).results || [];
-      const tag = tags.find((t) => t.name === c.reviewTag) ?? (await this.api.createTag({ name: c.reviewTag }));
-      this.fields = { ...fields, reviewTag: tag.id };
+      let tag = tags.find((t) => t.name === c.reviewTag);
+      if (!tag && this.opts.createTags !== false) tag = await this.api.createTag({ name: c.reviewTag });
+      this.fields = { ...fields, reviewTag: tag?.id ?? null };
       this.disabled = null;
     } catch (err) {
       this.fields = null;
@@ -197,11 +201,17 @@ export class Enricher {
   }
 
   private async flag(doc: IndexableDoc, f: Fields, work: OpenAlexWork): Promise<IndexableDoc> {
-    if (!doc.tags.includes(f.reviewTag)) {
-      await this.api.bulkEditDocuments([doc.id], "add_tag", { tag: f.reviewTag });
+    const tag = f.reviewTag;
+    if (tag === null) {
+      this.record(doc, "title_mismatch", work.id);
+      this.log(`document ${doc.id}: DOI resolves to a different title ("${work.title}"); not tagged, ${this.cfg.reviewTag} does not exist`);
+      return doc;
+    }
+    if (!doc.tags.includes(tag)) {
+      await this.api.bulkEditDocuments([doc.id], "add_tag", { tag });
     }
     this.record(doc, "title_mismatch", work.id);
     this.log(`document ${doc.id}: DOI resolves to a different title ("${work.title}"); tagged ${this.cfg.reviewTag}`);
-    return { ...doc, tags: doc.tags.includes(f.reviewTag) ? doc.tags : [...doc.tags, f.reviewTag] };
+    return { ...doc, tags: doc.tags.includes(tag) ? doc.tags : [...doc.tags, tag] };
   }
 }

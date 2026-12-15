@@ -94,6 +94,7 @@ const served: Served[] = libraries.map((library) => {
           openalex && openalexClient
             ? new Enricher(api, store, openalexClient, openalex, {
                 canSearch: Boolean(config.OPENALEX_API_KEY),
+                createTags: library.createTags,
                 log: (m) => console.error(`[${library.name}] ${m}`),
               })
             : undefined,
@@ -117,6 +118,8 @@ const served: Served[] = libraries.map((library) => {
     library: { name: library.name, description: library.description },
     uploadRoot: library.uploadRoot,
     toolsets: library.toolsets,
+    createTags: library.createTags,
+    uploaderTag: library.uploaderTag,
     citations,
   });
   return entry;

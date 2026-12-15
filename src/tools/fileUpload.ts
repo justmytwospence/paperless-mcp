@@ -55,20 +55,30 @@ export function resolveUpload(root: string, rel: string): { abs: string; uploade
   return { abs, uploader };
 }
 
-async function tagId(api: PaperlessAPI, name: string): Promise<number> {
+/** The tag's id; a missing tag is created, or skipped (null) when tags may not be created. */
+async function tagId(api: PaperlessAPI, name: string, create: boolean): Promise<number | null> {
   const found = await api.request(`/tags/?name__iexact=${encodeURIComponent(name)}`);
   const hit = found && Array.isArray(found.results) ? found.results[0] : undefined;
   if (hit) {
     return hit.id;
   }
+  if (!create) {
+    return null;
+  }
   const made = await api.createTag({ name, matching_algorithm: 0 });
   return made.id;
 }
 
-export function registerFileUploadTools(server: McpServer, api: PaperlessAPI, root?: string) {
+export function registerFileUploadTools(
+  server: McpServer,
+  api: PaperlessAPI,
+  root?: string,
+  opts: { createTags?: boolean; uploaderTag?: boolean } = {}
+) {
   if (!root) {
     return;
   }
+  const tagUploads = opts.uploaderTag !== false;
   registerTool(
     server,
     "post_document_from_file",
@@ -76,7 +86,9 @@ export function registerFileUploadTools(server: McpServer, api: PaperlessAPI, ro
       "First save the file into your own folder in this server's upload area (your instructions say where " +
       "that folder is mounted for you), then call this with 'path' relative to the upload area: " +
       "'<your agent folder>/<file name>', e.g. 'agent-alice/invoice.pdf'. For documents on the web use " +
-      "post_document_from_url instead. The document is tagged with your agent folder's name. Set 'title' (and other " +
+      "post_document_from_url instead." +
+      (tagUploads ? " The document is tagged with your agent folder's name." : "") +
+      " Set 'title' (and other " +
       "metadata) if you know it. Polls for consumption (default 30s, at most 45s measured from call start; does not cancel upload HTTP) and reports " +
       "'created' with document_id and web_url, 'duplicate' with the existing document, 'failed', or " +
       "'pending' (check later with get_task_status). You may delete your copy afterwards.",
@@ -92,7 +104,7 @@ export function registerFileUploadTools(server: McpServer, api: PaperlessAPI, ro
       tags: z
         .array(z.number())
         .optional()
-        .describe("Tag ids, in addition to the automatic uploader tag."),
+        .describe(tagUploads ? "Tag ids, in addition to the automatic uploader tag." : "Tag ids."),
     },
     WRITE,
     async (args) => {
@@ -102,10 +114,11 @@ export function registerFileUploadTools(server: McpServer, api: PaperlessAPI, ro
       const name = path.basename(abs);
       const filename = deriveFilename(args.filename || name, "", "file:///" + name, body);
       const { path: _p, filename: _f, wait_seconds, ...metadata } = args;
-      const uploaderTag = await tagId(api, uploader);
-      metadata.tags = [...new Set([...(metadata.tags || []), uploaderTag])];
+      const uploaderTag = tagUploads ? await tagId(api, uploader, opts.createTags !== false) : null;
+      const trusted = uploaderTag === null ? [] : [uploaderTag];
+      if (trusted.length) metadata.tags = [...new Set([...(metadata.tags || []), ...trusted])];
 
-      const response = await api.postDocument(body, filename, metadata, [uploaderTag]);
+      const response = await api.postDocument(body, filename, metadata, trusted);
       const result = {
         path: args.path,
         uploader,

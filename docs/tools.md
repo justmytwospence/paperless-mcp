@@ -101,7 +101,7 @@ per-request/admission deadlines. A slower consume outcome comes back as `pending
 
 For a file the agent already holds: it saves the file into its own folder of the upload
 area and passes `path: "agent-<name>/<file>"`. Same metadata and outcomes; the document is
-also tagged `agent-<name>`. Present when an upload root is configured
+also tagged `agent-<name>`, unless the library sets `uploader_tag: false`. Present when an upload root is configured
 ([Uploads](configuration.md#uploads)).
 
 ### `get_task_status`

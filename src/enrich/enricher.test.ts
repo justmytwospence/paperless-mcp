@@ -28,7 +28,7 @@ const work = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function setup(opts: { doi?: string | null; apiKey?: string; content?: string; route?: (url: string) => Response | undefined } = {}) {
+function setup(opts: { doi?: string | null; apiKey?: string; content?: string; createTags?: boolean; route?: (url: string) => Response | undefined } = {}) {
   const paperless = new FakePaperless();
   paperless.customFields = [
     { id: 1, name: "Authors", data_type: "string", document_count: 0 },
@@ -47,7 +47,7 @@ function setup(opts: { doi?: string | null; apiKey?: string; content?: string; r
   const client = new OpenAlexClient(opts.apiKey ?? "", fetchImpl);
   let now = Date.parse("2026-06-01T00:00:00Z");
   const enricher = new Enricher(paperless.api, store, client, cfg, {
-    canSearch: Boolean(opts.apiKey), log: () => {}, now: () => now,
+    canSearch: Boolean(opts.apiKey), createTags: opts.createTags, log: () => {}, now: () => now,
   });
   return { paperless, store, urls, enricher, advance: (days: number) => (now += days * 86_400_000) };
 }
@@ -84,6 +84,19 @@ test("a DOI that resolves to another title only tags the document", async () => 
   const tag = paperless.tags.find((t) => t.name === "metadata-check")!;
   assert.equal(paperless.bulkEdits[0].parameters.tag, tag.id);
   assert.ok(out.tags.includes(tag.id));
+  assert.equal(store.getEnrichment(1)!.status, "title_mismatch");
+});
+
+test("with create_tags off, a missing review tag is neither created nor applied", async () => {
+  const { paperless, enricher, store } = setup({
+    createTags: false,
+    route: () => new Response(JSON.stringify(work({ title: "A completely different paper about fish" })), { status: 200 }),
+  });
+  await enricher.ensureSetup();
+  assert.ok(!paperless.tags.some((t) => t.name === "metadata-check"));
+  const out = await enricher.maybeEnrich(paperless.docs.get(1)!);
+  assert.equal(paperless.bulkEdits.length, 0);
+  assert.deepEqual(out.tags, paperless.docs.get(1)!.tags);
   assert.equal(store.getEnrichment(1)!.status, "title_mismatch");
 });
 

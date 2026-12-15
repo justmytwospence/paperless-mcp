@@ -47,6 +47,15 @@ test("toolsets default to all and can be narrowed", () => {
   assert.deepEqual([...some.toolsets].sort(), ["read", "search"]);
 });
 
+test("tag creation and uploader tags default on and can be turned off", () => {
+  const [on, off] = parseLibraries(
+    { libraries: [{ name: "a" }, { name: "b", create_tags: false, uploader_tag: false }] },
+    "/data"
+  );
+  assert.deepEqual([on.createTags, on.uploaderTag, off.createTags, off.uploaderTag], [true, true, false, false]);
+  assert.throws(() => parseLibraries({ libraries: [{ name: "a", create_tags: "no" }] }, "/data"));
+});
+
 test("unknown toolsets and citations without openalex are refused", () => {
   for (const bad of [
     { libraries: [{ name: "a", toolsets: ["nope"] }] },

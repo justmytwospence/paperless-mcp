@@ -71,7 +71,8 @@ The upload root holds one folder per agent, named `agent-<name>` (lowercase lett
 digits, dashes). Mount it read-only into the server, and each agent's own folder
 read-write into that agent only. An agent saves a file into its folder and calls
 `post_document_from_file` with `agent-<name>/<file>`; the document is tagged
-`agent-<name>`, so everything an agent filed stays reviewable. Paths that leave the agent
+`agent-<name>`, so everything an agent filed stays reviewable (unless the library sets
+`uploader_tag: false`). Paths that leave the agent
 folder, symlinks out of the root, empty files and oversized files are refused.
 
 ## Libraries
@@ -147,6 +148,8 @@ starting with `{`):
 | `upload_root` | | Enables `post_document_from_file` for this library |
 | `semantic_search` | `true` | Index in `<data dir>/<name>/index.db` (needs `PAPERLESS_MCP_DATA_DIR`) |
 | `toolsets` | all | Which groups of tools this library offers (below) |
+| `create_tags` | `true` | `false`: no `create_tag` tool, and the server never creates a tag itself: the uploader and review tags are applied only if they already exist |
+| `uploader_tag` | `true` | `false`: `post_document_from_file` does not tag uploads `agent-<name>` |
 | `openalex` | | Enrich papers from OpenAlex while indexing and offer the citation tools (below) |
 
 ### Toolsets
@@ -174,7 +177,7 @@ overrides one (see [OpenAlex enrichment](semantic-search.md#openalex-enrichment)
 | `doi_field`, `authors_field`, `journal_field`, `year_field` | `DOI`, `Authors`, `Journal`, `Year` | Custom fields that must exist; the DOI is read from the first, the rest are written |
 | `openalex_field`, `retracted_field`, `abstract_field` | `OpenAlex`, `Retracted`, `Abstract` | Custom fields written (url, boolean, long text); created when missing |
 | `cited_by_field` | | Ignored since 3.5.3 (citation counts are read live); accepted so older configs still load |
-| `review_tag` | `metadata-check` | Tag for papers whose DOI resolves to a different title; created when missing |
+| `review_tag` | `metadata-check` | Tag for papers whose DOI resolves to a different title; created when missing (unless `create_tags` is `false`) |
 | `refresh_days` | `30` | How often a paper is checked again |
 
 Unknown fields are refused, so a typo fails loudly at startup. A type name that does not

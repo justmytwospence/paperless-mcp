@@ -38,6 +38,10 @@ export interface Library {
   dataDir?: string;
   /** The tool groups this library offers. */
   toolsets: Set<Toolset>;
+  /** False: no create_tag tool, and the server never creates a tag itself. */
+  createTags: boolean;
+  /** False: post_document_from_file does not tag uploads with the agent folder's name. */
+  uploaderTag: boolean;
   /** Enriches papers from OpenAlex while indexing, and enables the citation tools. */
   openalex?: OpenAlexConfig;
 }
@@ -70,6 +74,8 @@ const librarySchema = z
     upload_root: z.string().optional(),
     semantic_search: z.boolean().optional(),
     toolsets: z.array(z.enum(TOOLSETS)).min(1).optional(),
+    create_tags: z.boolean().optional(),
+    uploader_tag: z.boolean().optional(),
     openalex: openalexSchema.optional(),
   })
   .strict()
@@ -97,6 +103,8 @@ export function parseLibraries(json: unknown, dataDir: string): Library[] {
       uploadRoot: l.upload_root,
       dataDir: dataDir && l.semantic_search !== false ? path.join(dataDir, l.name) : undefined,
       toolsets: new Set<Toolset>(l.toolsets ?? TOOLSETS),
+      createTags: l.create_tags ?? true,
+      uploaderTag: l.uploader_tag ?? true,
       openalex: l.openalex && {
         doiField: l.openalex.doi_field ?? "DOI",
         authorsField: l.openalex.authors_field ?? "Authors",
@@ -128,6 +136,8 @@ export function loadLibraries(): Library[] {
         uploadRoot: config.UPLOAD_ROOT || undefined,
         dataDir: config.DATA_DIR || undefined,
         toolsets: new Set<Toolset>(TOOLSETS),
+        createTags: true,
+        uploaderTag: true,
       },
     ];
   }

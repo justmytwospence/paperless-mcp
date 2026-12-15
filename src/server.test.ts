@@ -78,6 +78,14 @@ test("a library restricted to search/read/file/notes offers no organize tools", 
   });
 });
 
+test("a library with create_tags off offers no create_tag", async () => {
+  let names: string[] = [];
+  await withServer(createServerFactory({ api, publicUrl: "http://p.test", createTags: false })(), async (client) => {
+    names = (await client.listTools()).tools.map((t) => t.name).sort();
+  });
+  assert.deepEqual(names, CORE.filter((n) => n !== "create_tag"));
+});
+
 test("citation tools appear only with a citation service", async () => {
   const names = async (citations?: CitationService) => {
     let out: string[] = [];
