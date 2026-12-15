@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.6.0
+
+- Libraries can keep their tag list fixed: `create_tags: false` removes `create_tag` and
+  stops the server creating tags itself (the uploader and OpenAlex review tags are then
+  applied only if they already exist), and `uploader_tag: false` stops tagging staged
+  uploads `agent-<name>`. Both default to `true`.
+
 ## 3.5.3
 
 - OpenAlex enrichment no longer stores the citation count. Every field write makes
